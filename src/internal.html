@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SimpleBrowse</title>
+<style>
+  /* Same direction as the toolbar: graphite, one rust signal, mono readouts. 4px spacing base.
+     Type scale: 11 / 12 / 13 / 15 / 28. */
+  :root { color-scheme: dark; --base: #111113; --surface: #161618; --panel: #1c1c1f; --raise: #27272b; --well: #0c0c0e; --line: #2c2c31;
+          --text: #ececef; --dim: #8e8e96; --faint: #6a6a72; --accent: #f26b2a; --bad: #ff5a4e;
+          --ui: "Segoe UI Variable Text", "Segoe UI", sans-serif; --mono: "Cascadia Mono", Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin: 0; display: flex; min-height: 100vh; background: var(--surface); color: var(--text); font: 13px/1.4 var(--ui); -webkit-font-smoothing: antialiased; }
+  nav { width: 232px; flex: none; background: var(--base); padding: 24px 12px; border-right: 1px solid var(--line); position: sticky; top: 0; height: 100vh; }
+  nav h1 { display: flex; align-items: baseline; gap: 8px; margin: 0 12px 24px; font-size: 13px; font-weight: 600; }
+  nav h1 small { font: 11px var(--mono); color: var(--faint); }
+  nav a { position: relative; display: block; padding: 8px 12px; border-radius: 6px; color: var(--dim); text-decoration: none; margin-bottom: 4px; transition: background-color .1s, color .1s; }
+  nav a:hover { background: var(--panel); color: var(--text); }
+  nav a.on { background: var(--panel); color: var(--text); }
+  nav a.on::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--accent); }
+  main { flex: 1; padding: 40px 48px; max-width: 880px; }
+  .over { font: 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); margin: 0 0 8px; }
+  .over.path { text-transform: none; letter-spacing: .04em; }
+  h2 { font: 600 28px/1.15 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -.01em; margin: 0 0 32px; }
+  section { display: none; } section.on { display: block; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 32px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); min-height: 48px; }
+  .row:last-child { border-bottom: 0; }
+  .row .grow { flex: 1; min-width: 0; }
+  .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sub { color: var(--dim); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 2px; }
+  .url { font: 11px var(--mono); color: var(--faint); }
+  .time { font: 11px var(--mono); color: var(--faint); width: 64px; flex: none; }
+  a.link { color: var(--text); text-decoration: none; cursor: pointer; display: block; }
+  a.link:hover { color: var(--accent); }
+  button, select, input[type=text] { font: 12px var(--ui); color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; }
+  button { transition: background-color .1s; }
+  button:hover { background: var(--raise); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #141416; font-weight: 600; }
+  button.primary:hover { background: #ff7d3f; }
+  button.danger { color: var(--bad); }
+  button.mini { padding: 4px 8px; font-size: 12px; }
+  button:disabled { opacity: .5; }
+  select { background: var(--well); }
+  input[type=text] { width: 320px; background: var(--well); font: 12px var(--mono); }
+  input[type=search] { width: 100%; font: 13px var(--ui); color: var(--text); background: var(--well); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 24px; outline: none; }
+  input[type=search]:focus, input[type=text]:focus { border-color: var(--accent); outline: none; }
+  :focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .day { font: 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); margin: 24px 0 8px; }
+  .bar { height: 2px; background: var(--line); margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .empty { color: var(--dim); padding: 24px 16px; }
+  .switch { position: relative; width: 36px; height: 20px; flex: none; }
+  .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; position: absolute; z-index: 1; cursor: pointer; }
+  .switch span { position: absolute; inset: 0; border-radius: 10px; background: var(--raise); box-shadow: inset 0 0 0 1px var(--line); transition: background-color .12s; }
+  .switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--dim); transition: transform .12s, background-color .12s; }
+  .switch input:checked + span { background: rgba(242,107,42,.22); box-shadow: inset 0 0 0 1px rgba(242,107,42,.5); }
+  .switch input:checked + span::after { transform: translateX(16px); background: var(--accent); }
+  .switch input:focus-visible + span { outline: 1px solid var(--accent); outline-offset: 2px; }
+  #impmsg:not(:empty) { padding: 12px 16px; border-top: 1px solid var(--line); font: 11px var(--mono); color: var(--dim); }
+  #p-crashed { padding-top: 12vh; }
+  #p-crashed .over { color: var(--bad); }
+  #crashurl { font: 12px var(--mono); color: var(--faint); margin: -16px 0 24px; overflow-wrap: anywhere; }
+  /* ===== Frutiger Aero skin: sky backdrop with a grassy horizon, frosted-white panels, glossy controls. ===== */
+  :root { color-scheme: light; --base: rgba(255,255,255,.55); --surface: #dff1fc; --panel: rgba(255,255,255,.88); --raise: #eaf6fe;
+          --well: #fff; --line: #b3d4ea; --text: #0c2c48; --dim: #3c6587; --faint: #6f8faa; --accent: #0f9be6; --bad: #c8321f;
+          --ui: "Segoe UI", sans-serif;
+          --gloss: inset 0 12px 10px -8px #fff, inset 0 0 0 1px #94c7e8, 0 1px 2px rgba(0,60,120,.14); }
+  body { background: linear-gradient(#bfe6fc, #e9f6fe 45%, #f4fbff 70%, #e6f6dc 100%) fixed; }
+  body::after { content: ""; position: fixed; left: -10%; right: -10%; bottom: -60px; height: 160px; z-index: -1; pointer-events: none;
+                border-radius: 50% 50% 0 0 / 100% 100% 0 0; background: linear-gradient(#c9f06a, #5bb94a); opacity: .45; }
+  nav { background: linear-gradient(90deg, rgba(255,255,255,.75), rgba(235,247,255,.6)); border-right: 1px solid rgba(255,255,255,.9);
+        box-shadow: 1px 0 0 #b3d4ea; }
+  nav h1 small { color: var(--faint); }
+  nav a { transition: background-color .15s ease, box-shadow .15s ease, color .15s ease; }
+  nav a:hover, nav a.on { background: rgba(255,255,255,.9); box-shadow: var(--gloss); color: var(--text); }
+  nav a.on::before { background: linear-gradient(#42d0ff, var(--accent)); width: 3px; }
+  h2 { color: #0b3a63; text-shadow: 0 1px 0 rgba(255,255,255,.9); }
+  .card { background: var(--panel); border: 1px solid rgba(255,255,255,.95); border-radius: 12px;
+          box-shadow: 0 0 0 1px #b8d7ec, 0 6px 18px -8px rgba(0,70,140,.35), inset 0 1px 0 #fff; overflow: hidden; }
+  .row { border-bottom-color: #d6e9f6; }
+  button { transition: background-color .15s ease, box-shadow .15s ease, transform .1s ease;
+           background: linear-gradient(#ffffff, #e3f2fc); border-color: #9cc6e4; box-shadow: inset 0 1px 0 #fff; }
+  button:hover { background: linear-gradient(#ffffff, #d4ecfb); box-shadow: inset 0 1px 0 #fff, 0 0 0 3px rgba(15,155,230,.15); }
+  button:active { transform: translateY(1px); }
+  button.primary { background: linear-gradient(#5ccfff, #0f9be6 50%, #0a86cf 51%, #19a6ee); border-color: #0a7cc2; color: #fff;
+                   text-shadow: 0 -1px 0 rgba(0,60,110,.4); box-shadow: inset 0 1px 0 rgba(255,255,255,.6); }
+  button.primary:hover { background: linear-gradient(#7ad8ff, #24a7ec 50%, #0e91da 51%, #2ab2f5); }
+  button.danger { color: var(--bad); }
+  select, input[type=text], input[type=search] { background: linear-gradient(#fff, #f4faff); border-color: #9cc6e4;
+        box-shadow: inset 0 1px 2px rgba(0,50,100,.12); transition: box-shadow .18s ease, border-color .18s ease; }
+  input[type=search] { border-radius: 20px; }
+  input[type=search]:focus, input[type=text]:focus { box-shadow: inset 0 1px 2px rgba(0,50,100,.12), 0 0 0 3px rgba(15,155,230,.2); }
+  .bar { background: #d2e8f6; border-radius: 2px; height: 4px; }
+  .bar i { background: linear-gradient(90deg, #42d0ff, var(--accent), #52c23c); }
+  .switch span { background: linear-gradient(#e6f1f8, #fff); box-shadow: inset 0 1px 2px rgba(0,50,100,.2), inset 0 0 0 1px #a6cbe5; transition: background .15s; }
+  .switch span::after { background: radial-gradient(circle at 50% 30%, #fff, #cfe3f1); box-shadow: 0 1px 2px rgba(0,50,100,.35); transition: transform .18s cubic-bezier(.2,.8,.2,1); }
+  .switch input:checked + span { background: linear-gradient(#6fd6ff, #0f9be6); box-shadow: inset 0 1px 2px rgba(0,50,100,.3); }
+  .switch input:checked + span::after { background: radial-gradient(circle at 50% 30%, #fff, #e3f4ff); }
+  section.on { animation: rise .22s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  .row { transition: background-color .15s ease; }
+  a.link:hover { color: var(--accent); }
+  /* ===== Night Aero: same glass, under a deep evening sky. ===== */
+  body.night { color-scheme: dark; --surface: #0f2c4d; --panel: rgba(22,58,98,.82); --raise: #1b4675; --well: #0b2240; --line: #2b5a86;
+               --text: #e6f4ff; --dim: #a2c8e8; --faint: #7698b8; --accent: #5ccfff; --bad: #ff7a6b;
+               --gloss: inset 0 12px 10px -8px rgba(200,235,255,.22), inset 0 0 0 1px rgba(130,195,255,.4), 0 1px 2px rgba(0,0,0,.3);
+               background: linear-gradient(#061528, #0d2a4c 45%, #123761 75%, #10324f 100%) fixed; }
+  body.night::after { background: linear-gradient(#2f7d3a, #143d22); opacity: .5; }
+  body.night nav { background: linear-gradient(90deg, rgba(10,32,58,.85), rgba(16,44,77,.7)); border-right-color: rgba(130,195,255,.18); box-shadow: 1px 0 0 #08182b; }
+  body.night nav a:hover, body.night nav a.on { background: rgba(60,130,200,.25); }
+  body.night h2 { color: #eaf6ff; text-shadow: 0 1px 8px rgba(92,207,255,.25); }
+  body.night .card { border-color: rgba(130,195,255,.22); box-shadow: 0 0 0 1px #0a2038, 0 8px 22px -8px rgba(0,0,0,.6), inset 0 1px 0 rgba(200,235,255,.12); }
+  body.night .row { border-bottom-color: rgba(130,195,255,.14); }
+  body.night button { background: linear-gradient(#245689, #183f69); border-color: #2f6596; color: var(--text); box-shadow: inset 0 1px 0 rgba(200,235,255,.2); }
+  body.night button:hover { background: linear-gradient(#2b65a0, #1d4a7a); box-shadow: inset 0 1px 0 rgba(200,235,255,.2), 0 0 0 3px rgba(92,207,255,.15); }
+  body.night button.primary { background: linear-gradient(#7ad8ff, #1aa6ef 50%, #0d8bd6 51%, #24b0f5); border-color: #0a7cc2; color: #fff; }
+  body.night button.danger { color: var(--bad); }
+  body.night select, body.night input[type=text], body.night input[type=search] { background: linear-gradient(#0a1f3a, #0e2848); border-color: #2b5a86; color: var(--text);
+        box-shadow: inset 0 1px 2px rgba(0,0,0,.4); }
+  body.night .bar { background: #0a2038; }
+  body.night .switch span { background: linear-gradient(#0a1f3a, #12345a); box-shadow: inset 0 1px 2px rgba(0,0,0,.5), inset 0 0 0 1px #2b5a86; }
+  body.night .switch span::after { background: radial-gradient(circle at 50% 30%, #e6f4ff, #8fb6d6); }
+  body.night .switch input:checked + span { background: linear-gradient(#7ad8ff, #1aa6ef); box-shadow: inset 0 1px 2px rgba(0,40,80,.4); }
+  body.night .switch input:checked + span::after { background: radial-gradient(circle at 50% 30%, #fff, #dff2ff); }
+</style>
+</head>
+<body>
+<nav aria-label="Browser pages">
+  <h1>SimpleBrowse <small>v0.9</small></h1>
+  <a href="#history">History</a>
+  <a href="#bookmarks">Bookmarks</a>
+  <a href="#downloads">Downloads</a>
+  <a href="#settings">Settings</a>
+</nav>
+<main>
+  <section id="p-history">
+    <p class="over path">rb://history</p>
+    <h2>History</h2>
+    <input type="search" id="hq" placeholder="Search history" aria-label="Search history">
+    <div id="hlist"></div>
+  </section>
+  <section id="p-bookmarks">
+    <p class="over path">rb://bookmarks</p>
+    <h2>Bookmarks</h2>
+    <div class="card" id="blist"></div>
+  </section>
+  <section id="p-downloads">
+    <p class="over path">rb://downloads</p>
+    <h2>Downloads</h2>
+    <div class="card" id="dlist"></div>
+  </section>
+  <section id="p-settings">
+    <p class="over path">rb://settings</p>
+    <h2>Settings</h2>
+    <p class="over">General</p>
+    <div class="card">
+      <div class="row"><label class="grow" for="home">Home &amp; new tab page</label><input type="text" id="home" spellcheck="false"><button class="primary" onclick="setHome()">Save</button></div>
+      <div class="row"><label class="grow" for="search">Search engine</label><select id="search"></select></div>
+      <div class="row"><label class="grow" for="theme">Theme</label><select id="theme"><option value="auto">Match Windows</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+      <div class="row"><label class="grow" for="bmbar">Show bookmarks bar</label><span class="switch"><input type="checkbox" id="bmbar"><span></span></span></div>
+    </div>
+    <p class="over">Privacy</p>
+    <div class="card">
+      <div class="row"><label class="grow" for="adblock">Block ads &amp; trackers<div class="sub">EasyList + EasyPrivacy, via Brave's adblock-rust engine</div></label><span class="switch"><input type="checkbox" id="adblock"><span></span></span></div>
+      <div id="allow"></div>
+      <div class="row"><div class="grow">Always on<div class="sub">HTTPS-first · strict tracking prevention · Global Privacy Control · tracking-link cleaning · WebRTC IP protection</div></div></div>
+    </div>
+    <p class="over">Passwords</p>
+    <div class="card">
+      <div class="row"><label class="grow" for="passwords">Offer to save passwords &amp; autofill forms</label><span class="switch"><input type="checkbox" id="passwords"><span></span></span></div>
+    </div>
+    <p class="over">Extensions</p>
+    <div class="card">
+      <div id="extlist"></div>
+      <div class="row"><div class="grow">Add extension<div class="sub">Pick an unpacked extension's <code>manifest.json</code>, or a .zip of one — e.g. Bitwarden's <code>dist-chrome</code> zip from its GitHub releases. Open extensions from the puzzle button in the toolbar.</div><div class="sub" id="extmsg"></div></div><button onclick="send('extadd')">Choose file…</button></div>
+    </div>
+    <div id="updbox" hidden>
+    <p class="over">Updates</p>
+    <div class="card">
+      <div class="row"><div class="grow">SimpleBrowse updates itself<div class="sub" id="updmsg"></div></div><button id="updbtn" class="primary" hidden onclick="send('restartapp')">Restart now</button></div>
+    </div>
+    </div>
+    <p class="over">Default browser</p>
+    <div class="card">
+      <div class="row"><div class="grow">Use SimpleBrowse for links from other apps<div class="sub">Registers this copy with Windows, then opens Default apps so you can pick it.</div></div><button onclick="send('registerbrowser')">Register</button></div>
+    </div>
+    <p class="over">Import</p>
+    <div class="card">
+      <div class="row"><div class="grow">Import from another browser<div class="sub">Bookmarks and history. Run again any time to bring in what is new. Passwords stay in the other browser (it locks them).</div></div></div>
+      <div id="imports"></div>
+      <div class="sub" id="impmsg" role="status"></div>
+    </div>
+    <p class="over">Data</p>
+    <div class="card">
+      <div class="row"><div class="grow">Clear history</div><button class="danger" onclick="if (confirm('Clear all browsing history?')) send('clearhistory')">Clear</button></div>
+      <div class="row"><div class="grow">Clear all browsing data<div class="sub">History, cookies, logins, saved passwords, cache, site storage</div></div><button class="danger" onclick="if (confirm('Clear ALL browsing data? You will be signed out of every site.')) send('clearall')">Clear everything</button></div>
+    </div>
+  </section>
+  <section id="p-crashed">
+    <p class="over">Renderer exited</p>
+    <h2>This page crashed</h2>
+    <p id="crashurl"></p>
+    <button class="primary" onclick="send('go:' + crashUrl)">Reload page</button>
+  </section>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const send = m => ipc.postMessage(m);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  let data = null, crashUrl = '';
+  const NAMES = { duckduckgo: 'DuckDuckGo', brave: 'Brave Search', google: 'Google', bing: 'Bing', startpage: 'Startpage' };
+
+  function route() {
+    const h = location.hash.slice(1) || 'history';
+    const page = h.startsWith('crashed:') ? 'crashed' : h;
+    if (page === 'crashed') { crashUrl = h.slice(8); $('crashurl').textContent = crashUrl; }
+    // Section ids are prefixed so the #hash never matches an element and the page never jumps on load.
+    for (const s of document.querySelectorAll('section')) s.classList.toggle('on', s.id === 'p-' + page);
+    for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', a.getAttribute('href') === '#' + page);
+    document.title = page[0].toUpperCase() + page.slice(1);
+  }
+  addEventListener('hashchange', route);
+  route();
+  send('get');
+
+  function link(url, text) {
+    const a = el('a', 'link t', text || url);
+    a.title = url;
+    a.onclick = e => send((e.ctrlKey || e.button === 1 ? 'open:' : 'go:') + url);
+    a.onauxclick = e => { if (e.button === 1) send('open:' + url); };
+    return a;
+  }
+
+  // Theme: night = forced dark, or Windows dark mode under "auto", or a private window (always night).
+  const darkMq = matchMedia('(prefers-color-scheme: dark)');
+  let theme = 'auto';
+  function applyTheme(t) {
+    if (t) theme = t;
+    document.body.classList.toggle('night', document.body.classList.contains('private') || theme === 'dark' || (theme === 'auto' && darkMq.matches));
+  }
+  darkMq.addEventListener('change', () => applyTheme());
+  function render(d) {
+    data = d;
+    renderHistory();
+    renderExt(d.ext);
+    $('updbox').hidden = !d.upd;
+    $('updmsg').textContent = d.upd;
+    $('updbtn').hidden = !/restart/.test(d.upd);
+    // Bookmarks
+    const bl = $('blist');
+    bl.replaceChildren(...d.b.map(([t, url], i) => {
+      const r = el('div', 'row'), g = el('div', 'grow');
+      g.append(link(url, t), el('div', 'sub url', url));
+      const rm = el('button', 'mini danger', 'Remove'); rm.onclick = () => send('rmbm:' + i);
+      r.append(g, rm); return r;
+    }));
+    if (!d.b.length) bl.replaceChildren(el('div', 'empty', 'No bookmarks yet. Press the star in the address bar or Ctrl+D.'));
+    renderDl(d.d);
+    // Settings
+    const s = d.s;
+    if (document.activeElement !== $('home')) $('home').value = s.home;
+    const sel = $('search');
+    sel.replaceChildren(...d.engines.map(n => { const o = el('option', '', NAMES[n] || n); o.value = n; return o; }));
+    sel.value = s.search;
+    for (const k of ['adblock', 'passwords', 'bmbar']) $(k).checked = s[k];
+    $('theme').value = s.theme; applyTheme(s.theme);
+    $('imports').replaceChildren(...d.imp.map((label, i) => {
+      const r = el('div', 'row'), g = el('div', 'grow t', label);
+      const go = el('button', 'mini', 'Import'); go.onclick = () => { go.disabled = true; $('impmsg').textContent = 'Importing from ' + label + '…'; send('import:' + i); };
+      r.append(g, go); return r;
+    }));
+    if (!d.imp.length) $('imports').replaceChildren(el('div', 'empty', 'No Brave, Chrome, Edge or Vivaldi profile found.'));
+    const al = $('allow');
+    al.replaceChildren(...s.allow.map(h => {
+      const r = el('div', 'row'), g = el('div', 'grow t', 'Ads allowed on ' + h);
+      const rm = el('button', 'mini', 'Block again'); rm.onclick = () => send('set:allowrm:' + h);
+      r.append(g, rm); return r;
+    }));
+  }
+
+  function importDone(msg) { $('impmsg').textContent = msg; }
+  function extDone(msg) { $('extmsg').textContent = msg; }
+  function renderExt(list) {
+    $('extlist').replaceChildren(...list.map(([id, name, on]) => {
+      const r = document.createElement('div'); r.className = 'row';
+      const g = document.createElement('div'); g.className = 'grow'; g.textContent = name;
+      const sub = document.createElement('div'); sub.className = 'sub'; sub.textContent = on ? id : 'Off · ' + id; g.append(sub);
+      const b = (t, c, cls) => { const x = document.createElement('button'); x.textContent = t; if (cls) x.className = cls; x.onclick = () => send(c + ':' + id); return x; };
+      r.append(g, on ? b('Open', 'extopen') : '', b(on ? 'Turn off' : 'Turn on', on ? 'extoff' : 'exton'), b('Remove', 'extrm', 'danger'));
+      return r;
+    }));
+  }
+
+  function renderHistory() {
+    if (!data) return;
+    const q = $('hq').value.toLowerCase();
+    const out = [];
+    let day = '', card = null, shown = 0;
+    for (const [time, url, title] of data.h) {
+      if (q && !url.toLowerCase().includes(q) && !title.toLowerCase().includes(q)) continue;
+      if (++shown > 1000) break;
+      const dt = new Date(time * 1000), dd = dt.toDateString();
+      if (dd !== day) { day = dd; out.push(el('div', 'day', dt.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))); card = el('div', 'card'); out.push(card); }
+      const r = el('div', 'row'), g = el('div', 'grow');
+      g.append(link(url, title || url), el('div', 'sub url', url));
+      r.append(el('div', 'time', dt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })), g);
+      card.append(r);
+    }
+    $('hlist').replaceChildren(...(out.length ? out : [el('div', 'empty', q ? 'No matches.' : 'No history yet.')]));
+  }
+  $('hq').addEventListener('input', renderHistory);
+
+  function size(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+  function renderDl(list) {
+    const dl = $('dlist');
+    dl.replaceChildren(...list.map(([id, name, url, got, total, state]) => {
+      const r = el('div', 'row'), g = el('div', 'grow');
+      g.append(el('div', 't', name || url));
+      const info = state === 'done' ? size(got) : state === 'failed' ? 'Failed or cancelled' : (state === 'paused' ? 'Paused · ' : '') + size(got) + (total > 0 ? ' of ' + size(total) : '');
+      g.append(el('div', 'sub', info));
+      if ((state === 'active' || state === 'paused') && total > 0) { const b = el('div', 'bar'), i = el('i'); i.style.width = (100 * got / total).toFixed(1) + '%'; b.append(i); g.append(b); }
+      r.append(g);
+      const btn = (label, action, cls) => { const b = el('button', 'mini ' + (cls || ''), label); b.onclick = () => send('dl:' + action + ':' + id); r.append(b); };
+      if (state === 'done') { btn(/\.(exe|msi|msix|appx|bat|cmd|com|ps1|js|jse|vbs|vbe|wsf|hta|scr|lnk|url|reg|jar|cpl|msc|pif)$/i.test(name) ? 'Show program' : 'Open', 'open'); btn('Show in folder', 'folder'); }
+      if (state === 'active') { btn('Pause', 'pause'); btn('Cancel', 'cancel', 'danger'); }
+      if (state === 'paused') { btn('Resume', 'resume'); btn('Cancel', 'cancel', 'danger'); }
+      return r;
+    }));
+    if (!list.length) dl.replaceChildren(el('div', 'empty', 'Downloads from this session show up here.'));
+  }
+
+  function setHome() { const v = $('home').value.trim(); if (/^https?:\/\//.test(v)) send('set:home:' + v); else alert('Home page must start with http:// or https://'); }
+  $('search').onchange = e => send('set:search:' + e.target.value);
+  $('theme').onchange = e => { applyTheme(e.target.value); send('set:theme:' + e.target.value); };
+  for (const k of ['adblock', 'passwords', 'bmbar']) $(k).onchange = e => send('set:' + k + ':' + (e.target.checked ? 1 : 0));
+</script>
+</body>
+</html>

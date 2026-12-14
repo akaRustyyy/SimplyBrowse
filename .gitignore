@@ -1,0 +1,9 @@
+# Build output and shipped binaries live in GitHub Releases, not the repo
+target/
+release/
+*.exe
+*.lnk
+*.old
+*.new
+# Never commit the update signing key
+*.key

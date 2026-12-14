@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https:">
+<style>
+  :root { --raise: rgba(255,255,255,.85); --line: #9cc6e4; --text: #0c2c48; --dim: #3c6587; --accent: #0f9be6;
+          --bg: linear-gradient(90deg, #dff3ff, #c9e9fc); --gloss: inset 0 12px 10px -8px #fff, inset 0 0 0 1px #94c7e8, 0 1px 2px rgba(0,60,120,.16); }
+  body.night { --raise: rgba(120,190,255,.2); --line: #08182b; --text: #e6f4ff; --dim: #a2c8e8; --accent: #5ccfff;
+                 --bg: linear-gradient(90deg, #143760, #0f2c4d); --gloss: inset 0 12px 10px -8px rgba(200,235,255,.25), inset 0 0 0 1px rgba(130,195,255,.4); }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background: var(--bg); box-shadow: inset -1px 0 var(--line); user-select: none; cursor: default;
+         font: 600 13px "Segoe UI Variable Text", "Segoe UI", sans-serif; color: var(--dim);
+         display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; box-sizing: border-box; }
+  button { width: 32px; height: 32px; border: 0; border-radius: 9px; background: none; color: inherit; font: inherit;
+           display: grid; place-items: center; position: relative; padding: 0; transition: background-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+  button:hover { background: var(--raise); box-shadow: var(--gloss); color: var(--text); }
+  button:active { transform: scale(.94); }
+  button img { width: 18px; height: 18px; border-radius: 3px; }
+  /* Open panel: accent rail on the strip's inner edge. */
+  button.on { background: var(--raise); box-shadow: var(--gloss); color: var(--text); }
+  button::before { content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 2px 2px 0;
+                   background: linear-gradient(#42d0ff, var(--accent)); transform: scaleY(0); transition: transform .18s cubic-bezier(.2,.8,.2,1); }
+  button.on::before { transform: none; }
+  #add { margin-top: 4px; color: var(--dim); }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+  :focus-visible { outline: 1px solid var(--accent); }
+</style>
+</head>
+<body>
+<div id="list" style="display:contents"></div>
+<button id="add" title="Dock the current site here" aria-label="Dock the current site" onclick="send('paneladd')"><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
+<script>
+  const send = m => window.ipc.postMessage(m);
+
+  // Theme: night = forced dark, or Windows dark mode under "auto", or a private window (always night).
+  const darkMq = matchMedia('(prefers-color-scheme: dark)');
+  let theme = 'auto';
+  function applyTheme(t) {
+    if (t) theme = t;
+    document.body.classList.toggle('night', document.body.classList.contains('private') || theme === 'dark' || (theme === 'auto' && darkMq.matches));
+  }
+  darkMq.addEventListener('change', () => applyTheme());
+  function setPanels(list, open, priv, th) {
+    document.body.classList.toggle('private', !!priv);
+    applyTheme(th);
+    document.getElementById('list').replaceChildren(...list.map((u, i) => {
+      const b = document.createElement('button'), h = new URL(u).hostname;
+      b.title = h + ' (right-click to remove)'; b.setAttribute('aria-label', h);
+      if (i === open) b.className = 'on';
+      const img = document.createElement('img'); img.alt = '';
+      img.src = 'https://' + h + '/favicon.ico';
+      img.onerror = () => img.replaceWith(h.replace(/^www\./, '')[0].toUpperCase());
+      b.append(img);
+      b.onclick = () => send('panel:' + i);
+      b.oncontextmenu = e => { e.preventDefault(); send('panelmenu:' + i); };
+      return b;
+    }));
+  }
+  addEventListener('contextmenu', e => e.preventDefault());
+</script>
+</body>
+</html>

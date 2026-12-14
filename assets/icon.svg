@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- SimpleBrowse: Frutiger Aero. Sky tile, glass globe over a grassy horizon, wet gloss on top. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fe6ff"/>
+      <stop offset=".55" stop-color="#2aa6f2"/>
+      <stop offset="1" stop-color="#0b5fcf"/>
+    </linearGradient>
+    <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c8f560"/>
+      <stop offset="1" stop-color="#2e9e3a"/>
+    </linearGradient>
+    <radialGradient id="orb" cx=".38" cy=".32" r=".75">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".2" stop-color="#a6ecff"/>
+      <stop offset=".6" stop-color="#1c9cf0"/>
+      <stop offset="1" stop-color="#0a63c9"/>
+    </radialGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="orbgloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".05"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="12" y="12" width="232" height="232" rx="56"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="12" y="12" width="232" height="232" fill="url(#sky)"/>
+    <!-- grassy horizon -->
+    <path d="M0 196 C 60 168, 120 172, 168 186 S 236 196, 256 184 V256 H0z" fill="url(#grass)"/>
+    <path d="M0 196 C 60 168, 120 172, 168 186 S 236 196, 256 184" fill="none" stroke="#eaffb0" stroke-width="3" opacity=".8"/>
+    <!-- bubbles -->
+    <circle cx="200" cy="66" r="13" fill="#fff" opacity=".28"/>
+    <circle cx="200" cy="66" r="13" fill="none" stroke="#fff" stroke-width="2.5" opacity=".7"/>
+    <circle cx="56" cy="78" r="8" fill="#fff" opacity=".25"/>
+    <circle cx="56" cy="78" r="8" fill="none" stroke="#fff" stroke-width="2" opacity=".65"/>
+    <!-- glass globe -->
+    <ellipse cx="128" cy="196" rx="64" ry="10" fill="#0b4d2a" opacity=".3"/>
+    <circle cx="128" cy="124" r="70" fill="url(#orb)"/>
+    <g fill="none" stroke="#fff" stroke-width="5" opacity=".55">
+      <ellipse cx="128" cy="124" rx="30" ry="70"/>
+      <path d="M58 124 H198"/>
+      <path d="M68 88 Q128 104 188 88 M68 160 Q128 144 188 160"/>
+    </g>
+    <circle cx="128" cy="124" r="72" fill="none" stroke="#0a3f95" stroke-width="5" opacity=".75"/>
+    <circle cx="128" cy="124" r="69" fill="none" stroke="#e8fbff" stroke-width="3" opacity=".9"/>
+    <ellipse cx="128" cy="86" rx="50" ry="28" fill="url(#orbgloss)"/>
+    <!-- tile gloss -->
+    <path d="M12 12 H244 V92 C 180 110, 76 110, 12 92z" fill="url(#gloss)" opacity=".45"/>
+  </g>
+  <rect x="13.5" y="13.5" width="229" height="229" rx="55" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="3"/>
+</svg>
