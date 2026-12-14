@@ -138,6 +138,7 @@ fn install(bytes: &[u8]) -> Result<(), String> {
 /// Release tooling (run by release.ps1; needs the private key, which never ships):
 ///   --pubkey <keyfile>                 print the public key hex
 ///   --sign <keyfile> <exe> <url>       print latest.json for this build's version
+///   --verify <latest.json> <exe>       check a published update against this build's key
 pub fn cli(args: &[String]) -> Option<i32> {
     let key = |p: &str| -> Option<SigningKey> { Some(SigningKey::from_bytes(&unhex::<32>(&std::fs::read_to_string(p).ok()?)?)) };
     match args {
@@ -150,6 +151,13 @@ pub fn cli(args: &[String]) -> Option<i32> {
             let sig = key(k)?.sign(&message(CURRENT, &bytes));
             println!("{}", serde_json::json!({ "version": CURRENT, "url": url, "sig": hex(&sig.to_bytes()) }));
             Some(0)
+        }
+        // Self-check after publishing: is <manifest> a valid update for <exe>, under the key baked into this build?
+        [cmd, manifest, exe] if cmd == "--verify" => {
+            let m: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest).ok()?).ok()?;
+            let ok = verify(PUBKEY_HEX?, m["version"].as_str()?, &std::fs::read(exe).ok()?, m["sig"].as_str()?);
+            println!("{}", if ok { "signature ok" } else { "SIGNATURE BAD" });
+            Some(if ok { 0 } else { 1 })
         }
         _ => None,
     }

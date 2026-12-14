@@ -112,17 +112,14 @@ Handy keys: **Ctrl+T** new tab · **Ctrl+W** close tab · **Ctrl+Shift+T** reope
 
 ### Publish an update
 
-1. Run, with a version number higher than the last one:
+```powershell
+.\release.ps1 -Version 0.9.2 -Notes "What changed"
+```
 
-   ```powershell
-   .\release.ps1 -Repo akaRustyyy/SimplyBrowse -Version 0.9.1
-   ```
-
-   This builds the exe with the update channel inside, signs it, and writes `release\v0.9.1\SimpleBrowse.exe` + `latest.json`.
-   If the [GitHub CLI](https://cli.github.com) is installed and logged in (`gh auth login`), it also publishes the release. Otherwise:
-2. Go to **Releases → Draft a new release**, tag `v0.9.1`, attach **both** files, **Publish**.
-
-Everyone's copy picks it up within a few hours.
+That's the whole thing. It builds, signs, pushes a `v0.9.2` tag, and a GitHub Action turns the tag into a release.
+It waits until the release is live and checks the served files are correctly signed.
+Every installed copy picks it up within a few hours, or on its next start.
+Only `git push` access is needed: no GitHub CLI, and no secrets stored on GitHub.
 
 ### The signing key
 
