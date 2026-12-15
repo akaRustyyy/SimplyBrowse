@@ -59,7 +59,7 @@
   .switch input:checked + span::after { transform: translateX(16px); background: var(--accent); }
   .switch input:focus-visible + span { outline: 1px solid var(--accent); outline-offset: 2px; }
   #impmsg:not(:empty) { padding: 12px 16px; border-top: 1px solid var(--line); font: 11px var(--mono); color: var(--dim); }
-  #p-crashed { padding-top: 12vh; }
+  #p-crashed, #p-locked { padding-top: 12vh; }
   #p-crashed .over { color: var(--bad); }
   #crashurl { font: 12px var(--mono); color: var(--faint); margin: -16px 0 24px; overflow-wrap: anywhere; }
   /* ===== Frutiger Aero skin: sky backdrop with a grassy horizon, frosted-white panels, glossy controls. ===== */
@@ -160,6 +160,7 @@
       <div class="row"><label class="grow" for="search">Search engine</label><select id="search"></select></div>
       <div class="row"><label class="grow" for="theme">Theme</label><select id="theme"><option value="auto">Match Windows</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
       <div class="row"><label class="grow" for="bmbar">Show bookmarks bar</label><span class="switch"><input type="checkbox" id="bmbar"><span></span></span></div>
+      <div class="row"><label class="grow" for="lockin">Lock-in mode<div class="sub">Blocks short-video feeds: YouTube Shorts, Instagram and Facebook Reels, TikTok, Snapchat Spotlight</div></label><span class="switch"><input type="checkbox" id="lockin"><span></span></span></div>
     </div>
     <p class="over">Privacy</p>
     <div class="card">
@@ -198,6 +199,12 @@
       <div class="row"><div class="grow">Clear all browsing data<div class="sub">History, cookies, logins, saved passwords, cache, site storage</div></div><button class="danger" onclick="if (confirm('Clear ALL browsing data? You will be signed out of every site.')) send('clearall')">Clear everything</button></div>
     </div>
   </section>
+  <section id="p-locked">
+    <p class="over">Lock-in mode</p>
+    <h2>Not right now.</h2>
+    <p>Short-video feeds are blocked while you're locked in.<br><span class="sub url" id="lockurl"></span></p>
+    <button class="primary" onclick="history.length > 2 ? history.go(-2) : send('go:' + (data && data.s.home || 'about:blank'))">Go back</button>
+  </section>
   <section id="p-crashed">
     <p class="over">Renderer exited</p>
     <h2>This page crashed</h2>
@@ -214,7 +221,8 @@
 
   function route() {
     const h = location.hash.slice(1) || 'history';
-    const page = h.startsWith('crashed:') ? 'crashed' : h;
+    const page = h.startsWith('crashed:') ? 'crashed' : h.startsWith('locked:') ? 'locked' : h;
+    if (page === 'locked') $('lockurl').textContent = h.slice(7);
     if (page === 'crashed') { crashUrl = h.slice(8); $('crashurl').textContent = crashUrl; }
     // Section ids are prefixed so the #hash never matches an element and the page never jumps on load.
     for (const s of document.querySelectorAll('section')) s.classList.toggle('on', s.id === 'p-' + page);
@@ -273,7 +281,7 @@
     const sel = $('search');
     sel.replaceChildren(...d.engines.map(n => { const o = el('option', '', NAMES[n] || n); o.value = n; return o; }));
     sel.value = s.search;
-    for (const k of ['adblock', 'passwords', 'bmbar']) $(k).checked = s[k];
+    for (const k of ['adblock', 'passwords', 'bmbar', 'lockin']) $(k).checked = s[k];
     $('theme').value = s.theme; applyTheme(s.theme);
     $('imports').replaceChildren(...d.imp.map((label, i) => {
       const r = el('div', 'row'), g = el('div', 'grow t', label);
@@ -343,7 +351,7 @@
   function setHome() { const v = $('home').value.trim(); if (/^https?:\/\//.test(v)) send('set:home:' + v); else alert('Home page must start with http:// or https://'); }
   $('search').onchange = e => send('set:search:' + e.target.value);
   $('theme').onchange = e => { applyTheme(e.target.value); send('set:theme:' + e.target.value); };
-  for (const k of ['adblock', 'passwords', 'bmbar']) $(k).onchange = e => send('set:' + k + ':' + (e.target.checked ? 1 : 0));
+  for (const k of ['adblock', 'passwords', 'bmbar', 'lockin']) $(k).onchange = e => send('set:' + k + ':' + (e.target.checked ? 1 : 0));
 </script>
 </body>
 </html>

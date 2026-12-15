@@ -999,6 +999,7 @@ impl App {
         labels.extend(nets.iter().enumerate().map(|(i, (v, l))| (20 + i as u32, mark(*v == net, l))));
         labels.push((0, String::new()));
         labels.push((30, mark(side, "Sidebar")));
+        labels.push((31, mark(self.settings.borrow().lockin, "Lock-in mode (no Shorts, Reels, TikTok)")));
         let items: Vec<(u32, &str)> = labels.iter().map(|(i, l)| (*i, l.as_str())).collect();
         self.show_menu(wi, &items, false, target, Box::new(move |app, _, pick, _| app.gx_pick(pick, &rams, &nets)));
     }
@@ -1010,6 +1011,7 @@ impl App {
                 10..=13 => s.ram_mb = rams[(pick - 10) as usize].0,
                 20..=23 => s.net_mbps = nets[(pick - 20) as usize].0,
                 30 => s.sidebar = !s.sidebar,
+                31 => s.lockin = !s.lockin,
                 _ => return,
             }
             self.store.save_settings(&s);
@@ -1344,13 +1346,14 @@ impl App {
     fn internal_json(&self) -> String {
         let s = self.settings.borrow();
         let mut j = format!(
-            "{{s:{{theme:\"{}\",home:{},search:{},adblock:{},passwords:{},bmbar:{},allow:[",
+            "{{s:{{theme:\"{}\",home:{},search:{},adblock:{},passwords:{},bmbar:{},lockin:{},allow:[",
             s.theme,
             js_str(&s.home),
             js_str(&s.search),
             s.adblock,
             s.passwords,
-            s.bookmarks_bar
+            s.bookmarks_bar,
+            s.lockin
         );
         for h in &s.allow {
             let _ = write!(j, "{},", js_str(h));
@@ -1434,6 +1437,11 @@ impl App {
             }
             Ev::Url(id, url) => {
                 let Some((wi, ti)) = self.find_tab(id) else { return };
+                // Lock-in: checked on every URL change, so in-page jumps (YouTube -> Shorts) are caught too.
+                // shortcut: the feed may flash for a moment before the block page loads; block at navigation start if that bugs people.
+                if self.settings.borrow().lockin && Settings::brain_rot(&url) {
+                    return self.load(wi, ti, format!("{INTERNAL}#locked:{url}"));
+                }
                 let t = &mut self.wins[wi].tabs[ti];
                 t.url = url;
                 t.blocked = 0;
@@ -2225,6 +2233,7 @@ impl App {
                         "adblock" => s.adblock = v == "1",
                         "passwords" => s.passwords = v == "1",
                         "bmbar" => s.bookmarks_bar = v == "1",
+                        "lockin" => s.lockin = v == "1",
                         "theme" if ["auto", "light", "dark"].contains(&v) => s.theme = v.into(),
                         "allowrm" => {
                             s.allow.remove(v);

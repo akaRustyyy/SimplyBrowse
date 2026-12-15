@@ -2046,7 +2046,7 @@ dependencies = [
 
 [[package]]
 name = "simplebrowse"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "adblock",
  "ed25519-dalek",

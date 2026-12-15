@@ -46,6 +46,8 @@ pub struct Settings {
     pub theme: String,
     /// Offer "make default browser" in the toolbar while we aren't the default.
     pub ask_default: bool,
+    /// Lock-in mode: short-form video feeds (Shorts, Reels, TikTok...) are blocked.
+    pub lockin: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +70,7 @@ impl Default for Settings {
             net_mbps: 0,
             theme: "auto".into(),
             ask_default: true,
+            lockin: false,
         }
     }
 }
@@ -88,6 +91,7 @@ impl Settings {
                 "net_mbps" => x.net_mbps = v.parse().unwrap_or(0),
                 "theme" if ["auto", "light", "dark"].contains(&v) => x.theme = v.into(),
                 "askdefault" => x.ask_default = v == "1",
+                "lockin" => x.lockin = v == "1",
                 "allow" => {
                     x.allow.insert(v.into());
                 }
@@ -115,7 +119,7 @@ impl Settings {
             b(self.passwords),
             b(self.bookmarks_bar)
         );
-        let _ = writeln!(s, "sidebar={}\nram_mb={}\nnet_mbps={}\ntheme={}\naskdefault={}", b(self.sidebar), self.ram_mb, self.net_mbps, self.theme, b(self.ask_default));
+        let _ = writeln!(s, "sidebar={}\nram_mb={}\nnet_mbps={}\ntheme={}\naskdefault={}\nlockin={}", b(self.sidebar), self.ram_mb, self.net_mbps, self.theme, b(self.ask_default), b(self.lockin));
         let _ = writeln!(s, "panels={}", self.panels.iter().map(|u| clean(u).replace(' ', "%20")).collect::<Vec<_>>().join(" "));
         for h in &self.allow {
             let _ = writeln!(s, "allow={}", clean(h));
@@ -139,6 +143,31 @@ impl Settings {
             }
         }
         out
+    }
+
+    /// Lock-in mode's block list: endless short-video feeds. (host, path prefix; "" = the whole site)
+    /// shortcut: fixed list; make it user-editable if people want to add their own sites.
+    pub fn brain_rot(url: &str) -> bool {
+        const ROT: [(&str, &str); 9] = [
+            ("tiktok.com", ""),
+            ("youtube.com", "/shorts"),
+            ("instagram.com", "/reels"),
+            ("instagram.com", "/reel/"),
+            ("facebook.com", "/reel"),
+            ("snapchat.com", "/spotlight"),
+            ("likee.video", ""),
+            ("triller.co", ""),
+            ("kwai.com", ""),
+        ];
+        let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else { return false };
+        let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+        let host = host.rsplit_once('@').map_or(host, |(_, h)| h).split(':').next().unwrap_or("").to_ascii_lowercase();
+        let path = path.to_ascii_lowercase();
+        ROT.iter().any(|(d, p)| {
+            let on_site = host == *d || host.ends_with(&format!(".{d}"));
+            // YouTube channel pages have a Shorts tab too: /@name/shorts
+            on_site && (path.starts_with(p) || (*d == "youtube.com" && path.contains("/shorts")))
+        })
     }
 
     /// Address-bar text -> URL: rb:// pages, full URLs, bare hosts, else a search.
@@ -505,6 +534,15 @@ mod tests {
         s.panels.clear();
         assert!(Settings::parse(&s.format()).panels.is_empty()); // removing every panel sticks
         assert!(Settings::parse("").ask_default);
+        assert!(!Settings::parse("").lockin && Settings::parse("lockin=1").lockin);
+        for u in ["https://www.tiktok.com/@x", "https://m.youtube.com/shorts/abc", "https://www.youtube.com/@mr/shorts",
+                  "https://www.instagram.com/reels/", "https://instagram.com/reel/xyz", "https://www.facebook.com/reel/1"] {
+            assert!(Settings::brain_rot(u), "{u}");
+        }
+        for u in ["https://www.youtube.com/watch?v=shorts", "https://www.instagram.com/p/abc", "https://nottiktok.com/",
+                  "https://example.com/?u=tiktok.com", "rb://settings"] {
+            assert!(!Settings::brain_rot(u), "{u}");
+        }
         s.ask_default = false;
         assert!(!Settings::parse(&s.format()).ask_default);
         assert_eq!(Settings::parse("").panels.len(), 4); // fresh profile gets the defaults
