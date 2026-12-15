@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>SimpleBrowse</title>
+<title>SimplyBrowse</title>
 <style>
   /* Same direction as the toolbar: graphite, one rust signal, mono readouts. 4px spacing base.
      Type scale: 11 / 12 / 13 / 15 / 28. */
@@ -128,7 +128,7 @@
 </head>
 <body>
 <nav aria-label="Browser pages">
-  <h1>SimpleBrowse <small>v0.9</small></h1>
+  <h1>SimplyBrowse <small>v0.9</small></h1>
   <a href="#history">History</a>
   <a href="#bookmarks">Bookmarks</a>
   <a href="#downloads">Downloads</a>
@@ -179,12 +179,12 @@
     <div id="updbox" hidden>
     <p class="over">Updates</p>
     <div class="card">
-      <div class="row"><div class="grow">SimpleBrowse updates itself<div class="sub" id="updmsg"></div></div><button id="updbtn" class="primary" hidden onclick="send('restartapp')">Restart now</button></div>
+      <div class="row"><div class="grow">SimplyBrowse updates itself<div class="sub" id="updmsg"></div></div><button id="updbtn" class="primary" hidden onclick="send('restartapp')">Restart now</button></div>
     </div>
     </div>
     <p class="over">Default browser</p>
     <div class="card">
-      <div class="row"><div class="grow">Use SimpleBrowse for links from other apps<div class="sub">Registers this copy with Windows, then opens Default apps so you can pick it.</div></div><button onclick="send('registerbrowser')">Register</button></div>
+      <div class="row"><div class="grow">Open links from other apps in SimplyBrowse<div class="sub" id="dfltmsg"></div></div><button id="dfltbtn" class="primary" onclick="send('registerbrowser')">Make default</button></div>
     </div>
     <p class="over">Import</p>
     <div class="card">
@@ -247,6 +247,9 @@
     renderExt(d.ext);
     $('updbox').hidden = !d.upd;
     $('updmsg').textContent = d.upd;
+    $('dfltmsg').textContent = d.dflt ? 'Done: SimplyBrowse is your default browser.'
+      : 'Click Make default. In the Windows page that opens, click "Set default" at the top.';
+    $('dfltbtn').hidden = d.dflt;
     $('updbtn').hidden = !/restart/.test(d.upd);
     // Bookmarks
     const bl = $('blist');

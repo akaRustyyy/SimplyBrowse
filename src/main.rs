@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-//! SimpleBrowse: WebView2 (via wry) + Brave's adblock-rust engine, in a frameless macOS-style window.
+//! SimplyBrowse: WebView2 (via wry) + Brave's adblock-rust engine, in a frameless macOS-style window.
 //! Data lives in %LOCALAPPDATA%\SimpleBrowse: WebView2 profile (cookies, logins, cache), settings,
 //! bookmarks, history, session.
 
@@ -28,6 +28,8 @@ use wry::{
 const TAB_ROW: f64 = 38.0;
 const NAV_ROW: f64 = 40.0;
 const BM_ROW: f64 = 28.0;
+/// "Make SimplyBrowse your default browser" strip under the toolbar.
+const ASK_ROW: f64 = 36.0;
 const MAX_CLOSED: usize = 25;
 /// Memory saver: a background tab hidden this long gives up its renderer and reloads when clicked.
 const DISCARD_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
@@ -116,6 +118,10 @@ pub enum Cmd {
     BmRename(String, String),
     /// Redraw the bar (name box cancelled).
     BmSync,
+    /// Default-browser strip / settings: register, then open Windows' page for us. Or hide the strip.
+    MakeDefault,
+    AskLater,
+    AskNever,
     WinClose,
     WinMin,
     WinMax,
@@ -250,6 +256,10 @@ struct App {
     /// Auto-update status line for the settings page.
     upd: String,
     menu: Option<Menu>,
+    /// We're the default browser (checked at start and whenever a window comes to the front).
+    default_ok: bool,
+    /// "Not now" on the default-browser strip: hidden until next start.
+    ask_off: bool,
 }
 
 /// URLs/files passed on the command line (from Windows when we're the default browser).
@@ -275,11 +285,15 @@ fn main() {
         let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
         let (old, new) = (base.join("RustBrowser"), base.join("SimpleBrowse"));
         // Renamed from RustBrowser: move the profile over once. If the old app still holds it, keep using it.
+        // The folder keeps the "SimpleBrowse" name after the SimplyBrowse rebrand: moving it would break installed extensions' paths.
         if !new.exists() && old.exists() && std::fs::rename(&old, &new).is_err() {
             return old;
         }
         new
     });
+    if test_dir.is_none() {
+        refresh_registration();
+    }
     unsafe { hooks::tie_children() };
     let (store, settings, session) = Store::load(&dir);
     // One process per profile: a second copy would overwrite our files with stale data.
@@ -323,6 +337,8 @@ fn main() {
         next_sweep: Instant::now() + SWEEP_EVERY,
         next_meter: Instant::now(),
         menu: None,
+        default_ok: hooks::is_default_browser(),
+        ask_off: false,
         restarting: false,
         instance,
         exts: Vec::new(),
@@ -412,6 +428,9 @@ fn main() {
                         if on && app.menu.as_ref().is_some_and(|m| m.cb.is_some()) {
                             app.menu_msg("pick:0", target);
                         }
+                        if on {
+                            app.recheck_default();
+                        }
                         for w in &app.wins {
                             let menu_open = app.menu.as_ref().is_some_and(|m| m.cb.is_some() && m.owner == w.key);
                             let on = menu_open || unsafe { hooks::is_foreground(w.window.hwnd()) };
@@ -468,7 +487,28 @@ fn is_web(url: &str) -> bool {
 
 impl App {
     fn bar_h(&self) -> f64 {
-        TAB_ROW + NAV_ROW + if self.settings.borrow().bookmarks_bar { BM_ROW } else { 0.0 }
+        TAB_ROW + NAV_ROW + if self.settings.borrow().bookmarks_bar { BM_ROW } else { 0.0 } + if self.ask_row() { ASK_ROW } else { 0.0 }
+    }
+
+    fn ask_row(&self) -> bool {
+        !self.default_ok && !self.ask_off && self.settings.borrow().ask_default
+    }
+
+    /// Re-read whether we're the default browser (the user may have just set it in Windows); redraw if it changed.
+    fn recheck_default(&mut self) {
+        let d = hooks::is_default_browser();
+        if d != self.default_ok {
+            self.default_ok = d;
+            self.relayout();
+            self.refresh_internal();
+        }
+    }
+
+    fn relayout(&self) {
+        for i in 0..self.wins.len() {
+            self.layout(i);
+        }
+        self.sync_all();
     }
 
     fn rects(&self, wi: usize) -> (Rect, Rect) {
@@ -504,7 +544,7 @@ impl App {
     fn open_window(&mut self, target: &EventLoopWindowTarget<Ev>, private: bool, geo: Geo, tabs: Vec<(bool, String)>, active: usize) -> Option<usize> {
         let bgc = self.bg(private);
         let mut b = WindowBuilder::new()
-            .with_title(if private { "Private - SimpleBrowse" } else { "SimpleBrowse" })
+            .with_title(if private { "Private - SimplyBrowse" } else { "SimplyBrowse" })
             .with_decorations(false)
             .with_undecorated_shadow(true) // also gives the invisible resize borders on the sides
             .with_min_inner_size(tao::dpi::LogicalSize::new(480.0, 320.0))
@@ -835,7 +875,7 @@ impl App {
 
     fn make_menu(&mut self, target: &EventLoopWindowTarget<Ev>) -> Option<Menu> {
         let window = WindowBuilder::new()
-            .with_title("SimpleBrowse menu")
+            .with_title("SimplyBrowse menu")
             .with_decorations(false)
             .with_undecorated_shadow(true)
             .with_visible(false)
@@ -1224,7 +1264,7 @@ impl App {
         let w = &self.wins[wi];
         let Some(t) = w.tabs.get(w.active) else { return };
         let s = self.settings.borrow();
-        let _ = w.window.set_title(&format!("{} - SimpleBrowse", t.title));
+        let _ = w.window.set_title(&format!("{} - SimplyBrowse", t.title));
         let lock = if self.bad_certs.contains(host(&t.url)) {
             "bad"
         } else if t.url.starts_with("https://") && !t.url.starts_with(INTERNAL) {
@@ -1236,8 +1276,9 @@ impl App {
         };
         let shield = s.adblock && !s.allow.contains(host(&t.url));
         let mut js = format!(
-            "setState({{th:\"{}\",p:{},u:{},lock:\"{lock}\",b:{},z:{},star:{},sh:{shield},web:{},t:[",
+            "setState({{th:\"{}\",ask:{},p:{},u:{},lock:\"{lock}\",b:{},z:{},star:{},sh:{shield},web:{},t:[",
             s.theme,
+            self.ask_row(),
             w.private,
             js_str(&display_url(&t.url)),
             t.blocked,
@@ -1326,7 +1367,7 @@ impl App {
         for (id, name, on) in &self.exts {
             let _ = write!(j, "[{},{},{}],", js_str(id), js_str(name), on);
         }
-        let _ = write!(j, "],upd:{},d:{}}}", js_str(&self.upd), self.downloads_json());
+        let _ = write!(j, "],upd:{},dflt:{},d:{}}}", js_str(&self.upd), self.default_ok, self.downloads_json());
         j
     }
 
@@ -1799,6 +1840,20 @@ impl App {
             Cmd::BmFolder(f) => self.folder_open_menu(wi, f, target),
             Cmd::FolderMenu(f) => self.folder_menu(wi, f, target),
             Cmd::BmSync => self.sync(wi),
+            Cmd::MakeDefault => {
+                if let Ok(exe) = std::env::current_exe() {
+                    std::thread::spawn(move || register_browser(&exe, true));
+                }
+            }
+            Cmd::AskLater => {
+                self.ask_off = true;
+                self.relayout();
+            }
+            Cmd::AskNever => {
+                self.settings.borrow_mut().ask_default = false;
+                self.store.save_settings(&self.settings.borrow());
+                self.relayout();
+            }
             Cmd::BmFile(i, f) => {
                 // Name box input: one line, no tabs (the file is tab-separated), sane length.
                 let f: String = f.trim().chars().filter(|c| !c.is_control()).take(60).collect();
@@ -2127,7 +2182,7 @@ impl App {
             }
             "registerbrowser" => {
                 if let Ok(exe) = std::env::current_exe() {
-                    register_browser(&exe);
+                    std::thread::spawn(move || register_browser(&exe, true));
                 }
                 return;
             }
@@ -2268,15 +2323,17 @@ fn is_executable(path: &str) -> bool {
 }
 
 /// Register with Windows as a browser (per user, no admin). Windows then lets the user pick it in
-/// Settings > Default apps; apps can't make themselves the default.
-fn register_browser(exe: &std::path::Path) {
+/// Settings > Default apps; apps can't make themselves the default. `open`: show that page, on our app.
+/// Key and ProgId names keep the old "SimplyBrowse" ids so an existing default choice keeps working;
+/// only the names people see say SimplyBrowse.
+fn register_browser(exe: &std::path::Path, open: bool) {
     let exe = exe.display().to_string();
     let base = r"HKCU\Software\Clients\StartMenuInternet\SimpleBrowse";
     let cmd = format!("\"{exe}\" \"%1\"");
     let icon = format!("{exe},0");
     let keys: Vec<(String, &str, String)> = vec![
-        (base.into(), "", "SimpleBrowse".into()),
-        (format!(r"{base}\Capabilities"), "ApplicationName", "SimpleBrowse".into()),
+        (base.into(), "", "SimplyBrowse".into()),
+        (format!(r"{base}\Capabilities"), "ApplicationName", "SimplyBrowse".into()),
         (format!(r"{base}\Capabilities"), "ApplicationDescription", "Fast private browser with ad blocking".into()),
         (format!(r"{base}\Capabilities"), "ApplicationIcon", icon.clone()),
         (format!(r"{base}\Capabilities\URLAssociations"), "http", "SimpleBrowseURL".into()),
@@ -2286,11 +2343,11 @@ fn register_browser(exe: &std::path::Path) {
         (format!(r"{base}\DefaultIcon"), "", icon.clone()),
         (format!(r"{base}\shell\open\command"), "", format!("\"{exe}\"")),
         (r"HKCU\Software\RegisteredApplications".into(), "SimpleBrowse", r"Software\Clients\StartMenuInternet\SimpleBrowse\Capabilities".into()),
-        (r"HKCU\Software\Classes\SimpleBrowseURL".into(), "", "SimpleBrowse URL".into()),
+        (r"HKCU\Software\Classes\SimpleBrowseURL".into(), "", "SimplyBrowse URL".into()),
         (r"HKCU\Software\Classes\SimpleBrowseURL".into(), "URL Protocol", String::new()),
         (r"HKCU\Software\Classes\SimpleBrowseURL\DefaultIcon".into(), "", icon.clone()),
         (r"HKCU\Software\Classes\SimpleBrowseURL\shell\open\command".into(), "", cmd.clone()),
-        (r"HKCU\Software\Classes\SimpleBrowseHTML".into(), "", "SimpleBrowse HTML Document".into()),
+        (r"HKCU\Software\Classes\SimpleBrowseHTML".into(), "", "SimplyBrowse HTML Document".into()),
         (r"HKCU\Software\Classes\SimpleBrowseHTML\DefaultIcon".into(), "", icon),
         (r"HKCU\Software\Classes\SimpleBrowseHTML\shell\open\command".into(), "", cmd),
     ];
@@ -2301,7 +2358,19 @@ fn register_browser(exe: &std::path::Path) {
         if name.is_empty() { c.arg("/ve"); } else { c.args(["/v", name]); }
         let _ = c.status();
     }
-    let _ = std::process::Command::new(explorer()).creation_flags(BREAKAWAY).arg("ms-settings:defaultapps?registeredAppUser=SimpleBrowse").spawn();
+    if open {
+        let _ = std::process::Command::new(explorer()).creation_flags(BREAKAWAY).arg("ms-settings:defaultapps?registeredAppUser=SimpleBrowse").spawn();
+    }
+}
+
+/// Already registered but under the old name or another exe path (moved, renamed): quietly fix it.
+fn refresh_registration() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let base = r"Software\Clients\StartMenuInternet\SimpleBrowse";
+    let Some(name) = hooks::reg_str(&format!(r"{base}\Capabilities"), "ApplicationName") else { return };
+    if name != "SimplyBrowse" || hooks::reg_str(&format!(r"{base}\shell\open\command"), "") != Some(format!("\"{}\"", exe.display())) {
+        std::thread::spawn(move || register_browser(&exe, false));
+    }
 }
 
 fn parse_bar_cmd(msg: &str) -> Option<Cmd> {
@@ -2319,6 +2388,9 @@ fn parse_bar_cmd(msg: &str) -> Option<Cmd> {
         "paneladd" => Cmd::PanelAdd,
         "zoomreset" => Cmd::Zoom(0),
         "menu" => Cmd::Menu,
+        "makedefault" => Cmd::MakeDefault,
+        "asklater" => Cmd::AskLater,
+        "asknever" => Cmd::AskNever,
         "wclose" => Cmd::WinClose,
         "wmin" => Cmd::WinMin,
         "wmax" => Cmd::WinMax,

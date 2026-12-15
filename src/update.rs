@@ -117,7 +117,7 @@ fn check() -> Result<(), String> {
         return Err(format!("v{version} failed signature check, not installed"));
     }
     install(&bytes)?;
-    set(format!("v{version} installed · restart SimpleBrowse to use it"));
+    set(format!("v{version} installed · restart SimplyBrowse to use it"));
     Ok(())
 }
 

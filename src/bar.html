@@ -119,6 +119,12 @@
                 overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: none; }
   #bms button:hover { background: var(--raise); color: var(--text); }
   #bms .empty { color: var(--faint); font-size: 12px; padding-left: 8px; }
+  #ask { display: none; align-items: center; gap: 8px; height: 36px; padding: 0 12px 6px 16px; font-size: 12px; }
+  #ask span { flex: 1; color: var(--text); }
+  #ask button { height: 24px; padding: 0 12px; border-radius: 12px; color: var(--dim); }
+  #ask button:hover { background: var(--raise); box-shadow: var(--gloss); color: var(--text); }
+  #ask .go, #ask .go:hover { color: #fff; font-weight: 600; background: linear-gradient(#5fd3ff, #0f9be6 55%, #0a86cf);
+                             box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 1px 2px rgba(0,60,120,.3); }
   #bms .fold { display: flex; align-items: center; gap: 5px; color: var(--text); }
   #bms .fold svg { width: 14px; height: 14px; color: #e8a317; flex: none; }
   #bms .name { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
@@ -216,13 +222,19 @@
     <span id="zoom" role="button" title="Reset zoom" onclick="send('zoomreset')"></span>
     <button id="star" title="Bookmark this page (Ctrl+D)" aria-label="Bookmark this page" onclick="send('star')"><svg class="i"><use href="#i-star"/></svg></button>
   </div>
-  <button id="gx" title="RAM used by SimpleBrowse. Click for RAM limit, network limit and sidebar" aria-label="RAM and limiters" onclick="send('gx')"><span id="ram">-</span><i id="ramfill"></i></button>
+  <button id="gx" title="RAM used by SimplyBrowse. Click for RAM limit, network limit and sidebar" aria-label="RAM and limiters" onclick="send('gx')"><span id="ram">-</span><i id="ramfill"></i></button>
   <button class="ib" title="Extensions" aria-label="Extensions" onclick="send('ext')"><svg class="i"><use href="#i-ext"/></svg></button>
   <button id="shield" title="Ad blocking: click to turn off for this site" aria-label="Ad blocking" onclick="send('shield')"><svg class="i"><use href="#i-shield"/></svg><b id="b">0</b></button>
   <button class="ib" title="Reopen closed tab (Ctrl+Shift+T)" aria-label="Reopen closed tab" onclick="send('reopen')"><svg class="i"><use href="#i-undo"/></svg></button>
   <button class="ib" title="Menu" aria-label="Menu" onclick="send('menu')"><svg class="i"><use href="#i-more"/></svg></button>
 </div>
 <div id="bms" aria-label="Bookmarks"></div>
+<div id="ask" role="region" aria-label="Default browser">
+  <span>Open links from other apps in SimplyBrowse?</span>
+  <button class="go" onclick="send('makedefault')">Make default</button>
+  <button onclick="send('asklater')">Not now</button>
+  <button onclick="send('asknever')">Don't ask again</button>
+</div>
 <script>
   const $ = id => document.getElementById(id);
   const tabs = $('tabs'), u = $('u'), b = $('b'), bms = $('bms');
@@ -409,6 +421,7 @@
     $('rl').setAttribute('aria-label', loading ? 'Stop' : 'Reload');
     renderTabs(s.t);
 
+    $('ask').style.display = s.ask ? 'flex' : 'none';
     bms.style.display = s.bm ? 'flex' : 'none';
     if (s.bm && !naming) {
       if (!s.bm.length) {

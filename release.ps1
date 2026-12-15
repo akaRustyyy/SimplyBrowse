@@ -1,9 +1,9 @@
-# Publish a SimpleBrowse update. Installed copies pick it up by themselves.
+# Publish a SimplyBrowse update. Installed copies pick it up by themselves.
 #   .\release.ps1 -Version 0.9.1 [-Notes "What changed"] [-Repo akaRustyyy/SimplyBrowse]
 #
 # 1. Builds the exe with the update channel baked in.
 # 2. Signs it with %USERPROFILE%\.simplebrowse\update.key (never leaves this PC).
-# 3. Pushes a tag "v<ver>" whose commit holds only SimpleBrowse.exe, latest.json and the publish workflow.
+# 3. Pushes a tag "v<ver>" whose commit holds only SimplyBrowse.exe, latest.json and the publish workflow.
 #    GitHub Actions (.github/workflows/publish.yml in that commit) turns the tag into a GitHub Release.
 #    Only git push is needed: no GitHub CLI login, no secrets on GitHub.
 # 4. Waits until the release is live and checks the published files verify.
@@ -54,13 +54,13 @@ try {
 $out = "$root\release\$tag"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$out\.github\workflows" | Out-Null
-Copy-Item $exe "$out\SimpleBrowse.exe"
-$json = (& $exe --sign $key "$out\SimpleBrowse.exe" "https://github.com/$Repo/releases/download/$tag/SimpleBrowse.exe" | Out-String).Trim()
+Copy-Item $exe "$out\SimplyBrowse.exe"
+$json = (& $exe --sign $key "$out\SimplyBrowse.exe" "https://github.com/$Repo/releases/download/$tag/SimplyBrowse.exe" | Out-String).Trim()
 if (-not $json.StartsWith('{')) { throw 'signing failed' }
 [IO.File]::WriteAllText("$out\latest.json", $json)
-if ((& $exe --verify "$out\latest.json" "$out\SimpleBrowse.exe" | Out-String).Trim() -ne 'signature ok') { throw 'signature self-check failed' }
-if (-not $Notes) { $Notes = "SimpleBrowse $tag. Installed copies update automatically." }
-[IO.File]::WriteAllText("$out\NOTES.md", "$Notes`n`nNew here? Download **SimpleBrowse.exe** below and follow the [setup steps](https://github.com/$Repo#get-it-2-minutes).`n")
+if ((& $exe --verify "$out\latest.json" "$out\SimplyBrowse.exe" | Out-String).Trim() -ne 'signature ok') { throw 'signature self-check failed' }
+if (-not $Notes) { $Notes = "SimplyBrowse $tag. Installed copies update automatically." }
+[IO.File]::WriteAllText("$out\NOTES.md", "$Notes`n`nNew here? Download **SimplyBrowse.exe** below and follow the [setup steps](https://github.com/$Repo#get-it-2-minutes).`n")
 [IO.File]::WriteAllText("$out\.github\workflows\publish.yml", @'
 name: publish
 on:
@@ -73,7 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: gh release create "$GITHUB_REF_NAME" SimpleBrowse.exe latest.json --repo "$GITHUB_REPOSITORY" --title "SimpleBrowse $GITHUB_REF_NAME" --notes-file NOTES.md
+      - run: gh release create "$GITHUB_REF_NAME" SimplyBrowse.exe latest.json --repo "$GITHUB_REPOSITORY" --title "SimplyBrowse $GITHUB_REF_NAME" --notes-file NOTES.md
         env:
           GH_TOKEN: ${{ github.token }}
 '@)

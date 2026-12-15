@@ -721,7 +721,7 @@ pub unsafe fn pick_extension_file(hwnd: isize) -> Option<std::path::PathBuf> {
 }
 
 /// Put this process in a kill-on-close job: the WebView2 processes it starts inherit the job,
-/// so they always die with SimpleBrowse (even after a crash or a Task Manager kill).
+/// so they always die with SimplyBrowse (even after a crash or a Task Manager kill).
 pub unsafe fn tie_children() {
     use windows::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
     unsafe {
@@ -738,7 +738,7 @@ pub unsafe fn tie_children() {
 
 static JOB: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-/// RAM of SimpleBrowse plus every WebView2 process it started (they all live in our job), in MB.
+/// RAM of SimplyBrowse plus every WebView2 process it started (they all live in our job), in MB.
 /// Private working set: the number Task Manager's Memory column shows.
 pub fn memory_mb() -> u64 {
     use windows::Win32::System::{
@@ -782,7 +782,7 @@ pub unsafe fn net_limit(core: &ICoreWebView2, mbps: u32) {
     call("Network.emulateNetworkConditions", format!(r#"{{"offline":false,"latency":0,"downloadThroughput":{bps},"uploadThroughput":{bps}}}"#));
 }
 
-/// Restart handoff: wait (max 15 s) for the previous SimpleBrowse to exit, so its WebView2
+/// Restart handoff: wait (max 15 s) for the previous SimplyBrowse to exit, so its WebView2
 /// processes (killed with it by the job) are gone before we start our own on the same profile.
 pub fn wait_for_exit(pid: u32) {
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
@@ -795,6 +795,33 @@ pub fn wait_for_exit(pid: u32) {
 }
 
 /// Windows "app mode" is dark (Settings > Personalization > Colors).
+/// A REG_SZ value under HKCU ("" = the key's default value).
+pub fn reg_str(key: &str, name: &str) -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let mut buf = [0u16; 1024];
+    let mut n = (buf.len() * 2) as u32;
+    let name = (!name.is_empty()).then(|| HSTRING::from(name));
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            name.as_ref().map_or(windows::core::PCWSTR::null(), |n| windows::core::PCWSTR(n.as_ptr())),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as _),
+            Some(&mut n),
+        )
+    }
+    .is_ok();
+    ok.then(|| String::from_utf16_lossy(&buf[..(n as usize / 2).saturating_sub(1)]))
+}
+
+/// Does Windows open https links with us? (Newer Windows 11 builds keep the choice under UserChoiceLatest.)
+pub fn is_default_browser() -> bool {
+    ["UserChoiceLatest", "UserChoice"].iter().find_map(|k| reg_str(&format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\{k}"), "ProgId"))
+        .is_some_and(|p| p == "SimpleBrowseURL")
+}
+
 pub fn system_dark() -> bool {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
     let mut v = 1u32;

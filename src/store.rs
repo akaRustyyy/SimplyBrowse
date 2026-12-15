@@ -44,6 +44,8 @@ pub struct Settings {
     pub net_mbps: u32,
     /// "auto" (follow Windows), "light" or "dark".
     pub theme: String,
+    /// Offer "make default browser" in the toolbar while we aren't the default.
+    pub ask_default: bool,
 }
 
 impl Default for Settings {
@@ -65,6 +67,7 @@ impl Default for Settings {
             ram_mb: 0,
             net_mbps: 0,
             theme: "auto".into(),
+            ask_default: true,
         }
     }
 }
@@ -84,6 +87,7 @@ impl Settings {
                 "ram_mb" => x.ram_mb = v.parse().unwrap_or(0),
                 "net_mbps" => x.net_mbps = v.parse().unwrap_or(0),
                 "theme" if ["auto", "light", "dark"].contains(&v) => x.theme = v.into(),
+                "askdefault" => x.ask_default = v == "1",
                 "allow" => {
                     x.allow.insert(v.into());
                 }
@@ -111,7 +115,7 @@ impl Settings {
             b(self.passwords),
             b(self.bookmarks_bar)
         );
-        let _ = writeln!(s, "sidebar={}\nram_mb={}\nnet_mbps={}\ntheme={}", b(self.sidebar), self.ram_mb, self.net_mbps, self.theme);
+        let _ = writeln!(s, "sidebar={}\nram_mb={}\nnet_mbps={}\ntheme={}\naskdefault={}", b(self.sidebar), self.ram_mb, self.net_mbps, self.theme, b(self.ask_default));
         let _ = writeln!(s, "panels={}", self.panels.iter().map(|u| clean(u).replace(' ', "%20")).collect::<Vec<_>>().join(" "));
         for h in &self.allow {
             let _ = writeln!(s, "allow={}", clean(h));
@@ -500,6 +504,9 @@ mod tests {
         assert_eq!((r.ram_mb, r.net_mbps, r.sidebar, r.panels), (2048, 5, false, vec!["https://a.com/x".to_string()]));
         s.panels.clear();
         assert!(Settings::parse(&s.format()).panels.is_empty()); // removing every panel sticks
+        assert!(Settings::parse("").ask_default);
+        s.ask_default = false;
+        assert!(!Settings::parse(&s.format()).ask_default);
         assert_eq!(Settings::parse("").panels.len(), 4); // fresh profile gets the defaults
     }
 

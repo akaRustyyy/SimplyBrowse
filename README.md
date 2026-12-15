@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon.png" width="96" alt=""></p>
 
-<h1 align="center">SimpleBrowse</h1>
+<h1 align="center">SimplyBrowse</h1>
 
 <p align="center">A small, fast, private web browser for Windows.<br>
 Ad blocking built in. Updates itself. One file, no installer.</p>
@@ -15,36 +15,36 @@ You need a Windows 10 or Windows 11 PC. That's all.
 
 1. Open the **[latest release](https://github.com/akaRustyyy/SimplyBrowse/releases/latest)**.
 2. Scroll down to **Assets**.
-3. Click **`SimpleBrowse.exe`**. It downloads.
+3. Click **`SimplyBrowse.exe`**. It downloads.
 4. If your browser says the file "isn't commonly downloaded", click **Keep** (or **⋯ → Keep**).
 
 ### 2. Put it somewhere
 
 1. Open **File Explorer** (the yellow folder on your taskbar).
 2. Go to **Documents**.
-3. Right-click an empty spot → **New → Folder** → name it `SimpleBrowse`.
-4. Drag `SimpleBrowse.exe` from **Downloads** into that new folder.
+3. Right-click an empty spot → **New → Folder** → name it `SimplyBrowse`.
+4. Drag `SimplyBrowse.exe` from **Downloads** into that new folder.
 
 > Don't put it in *Program Files*. It needs a folder it's allowed to write to, so it can update itself.
 
 ### 3. Open it
 
-1. Double-click **`SimpleBrowse.exe`**.
+1. Double-click **`SimplyBrowse.exe`**.
 2. A blue box may say **"Windows protected your PC"**. That happens with every new app that isn't from a big company.
    - Click **More info**.
    - Click **Run anyway**.
    - You only do this once.
-3. SimpleBrowse opens. 🎉
+3. SimplyBrowse opens. 🎉
 
 ### 4. Make a desktop icon (optional)
 
-1. Right-click **`SimpleBrowse.exe`**.
+1. Right-click **`SimplyBrowse.exe`**.
 2. Click **Show more options** (Windows 11 only), then **Send to → Desktop (create shortcut)**.
 
 ### Doesn't open?
 
 Very old Windows 10 PCs might be missing Microsoft's **WebView2** (most PCs already have it).
-Get the **Evergreen Bootstrapper** from [Microsoft's WebView2 page](https://developer.microsoft.com/microsoft-edge/webview2/), run it, then open SimpleBrowse again.
+Get the **Evergreen Bootstrapper** from [Microsoft's WebView2 page](https://developer.microsoft.com/microsoft-edge/webview2/), run it, then open SimplyBrowse again.
 
 ---
 
@@ -52,7 +52,7 @@ Get the **Evergreen Bootstrapper** from [Microsoft's WebView2 page](https://deve
 
 You don't have to do anything.
 
-- SimpleBrowse checks for a new version when it starts and every few hours.
+- SimplyBrowse checks for a new version when it starts and every few hours.
 - It downloads the update in the background and checks it's genuine (signed) before installing.
 - Next time you open it, you're on the new version. Or open **⋯ → Settings → Updates → Restart now**.
 
@@ -69,7 +69,7 @@ You don't have to do anything.
 | Use less RAM or bandwidth | Click the **MB** number in the toolbar → pick a RAM or network limit |
 | Turn off ad blocking for one site | Click the green **shield** in the address bar |
 | Use a password manager (e.g. Bitwarden) | Download Bitwarden's `dist-chrome` zip from its [GitHub releases](https://github.com/bitwarden/clients/releases), then **⋯ → Settings → Extensions → Choose file…** and pick it. Open it from the **puzzle** button |
-| Make links from other apps open here | **⋯ → Settings → Default browser → Register**, then pick SimpleBrowse in the Windows window that opens |
+| Make links from other apps open here | Click **Make default** on the blue strip under the address bar (or **⋯ → Settings → Make default**). Windows opens its settings on SimplyBrowse: click **Set default** at the top. Done |
 | Private window | **Ctrl + Shift + N** |
 
 Handy keys: **Ctrl+T** new tab · **Ctrl+W** close tab · **Ctrl+Shift+T** reopen closed tab · **Ctrl+L** address bar · **Ctrl+D** bookmark · **Ctrl+F** find · **F11** full screen.
@@ -83,14 +83,14 @@ Handy keys: **Ctrl+T** new tab · **Ctrl+W** close tab · **Ctrl+Shift+T** reope
 - Removes tracking tags (`utm_…`, `fbclid`, `gclid`, …) from links.
 - Tells sites **not to sell your data** (Global Privacy Control).
 - Strict tracking prevention and WebRTC IP-leak protection.
-- Your history, bookmarks and passwords stay on your PC in `%LOCALAPPDATA%\SimpleBrowse`. Nothing is sent to us. The only thing SimpleBrowse fetches on its own is the update check from this GitHub page.
+- Your history, bookmarks and passwords stay on your PC in `%LOCALAPPDATA%\SimpleBrowse`. Nothing is sent to us. The only thing SimplyBrowse fetches on its own is the update check from this GitHub page.
 
 ---
 
 ## Remove it
 
-1. Close SimpleBrowse.
-2. Delete `SimpleBrowse.exe` (and the shortcut).
+1. Close SimplyBrowse.
+2. Delete `SimplyBrowse.exe` (and the shortcut).
 3. To also delete your history, logins and settings: press **Win + R**, type `%LOCALAPPDATA%\SimpleBrowse`, press **Enter**, and delete that folder.
 
 ---
