@@ -2340,12 +2340,24 @@ fn register_browser(exe: &std::path::Path, open: bool) {
         (format!(r"{base}\Capabilities\URLAssociations"), "https", "SimpleBrowseURL".into()),
         (format!(r"{base}\Capabilities\FileAssociations"), ".html", "SimpleBrowseHTML".into()),
         (format!(r"{base}\Capabilities\FileAssociations"), ".htm", "SimpleBrowseHTML".into()),
+        // Marks us as a web browser; without it Settings lists the app but none of its link types.
+        (format!(r"{base}\Capabilities\Startmenu"), "StartMenuInternet", "SimpleBrowse".into()),
+        (base.into(), "RegVersion", REG_VERSION.into()),
         (format!(r"{base}\DefaultIcon"), "", icon.clone()),
         (format!(r"{base}\shell\open\command"), "", format!("\"{exe}\"")),
         (r"HKCU\Software\RegisteredApplications".into(), "SimpleBrowse", r"Software\Clients\StartMenuInternet\SimpleBrowse\Capabilities".into()),
         (r"HKCU\Software\Classes\SimpleBrowseURL".into(), "", "SimplyBrowse URL".into()),
         (r"HKCU\Software\Classes\SimpleBrowseURL".into(), "URL Protocol", String::new()),
         (r"HKCU\Software\Classes\SimpleBrowseURL\DefaultIcon".into(), "", icon.clone()),
+        (r"HKCU\Software\Classes\.htm\OpenWithProgids".into(), "SimpleBrowseHTML", String::new()),
+        (r"HKCU\Software\Classes\.html\OpenWithProgids".into(), "SimpleBrowseHTML", String::new()),
+        // Which app owns these ProgIDs: Default apps hides associations it can't tie to an app.
+        (r"HKCU\Software\Classes\SimpleBrowseURL\Application".into(), "ApplicationName", "SimplyBrowse".into()),
+        (r"HKCU\Software\Classes\SimpleBrowseURL\Application".into(), "ApplicationIcon", icon.clone()),
+        (r"HKCU\Software\Classes\SimpleBrowseURL\Application".into(), "ApplicationDescription", "Fast private browser with ad blocking".into()),
+        (r"HKCU\Software\Classes\SimpleBrowseHTML\Application".into(), "ApplicationName", "SimplyBrowse".into()),
+        (r"HKCU\Software\Classes\SimpleBrowseHTML\Application".into(), "ApplicationIcon", icon.clone()),
+        (r"HKCU\Software\Classes\SimpleBrowseHTML\Application".into(), "ApplicationDescription", "Fast private browser with ad blocking".into()),
         (r"HKCU\Software\Classes\SimpleBrowseURL\shell\open\command".into(), "", cmd.clone()),
         (r"HKCU\Software\Classes\SimpleBrowseHTML".into(), "", "SimplyBrowse HTML Document".into()),
         (r"HKCU\Software\Classes\SimpleBrowseHTML\DefaultIcon".into(), "", icon),
@@ -2358,18 +2370,25 @@ fn register_browser(exe: &std::path::Path, open: bool) {
         if name.is_empty() { c.arg("/ve"); } else { c.args(["/v", name]); }
         let _ = c.status();
     }
+    // Tell Explorer and Settings the associations changed, or they keep showing the old list.
+    unsafe {
+        use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
     if open {
         let _ = std::process::Command::new(explorer()).creation_flags(BREAKAWAY).arg("ms-settings:defaultapps?registeredAppUser=SimpleBrowse").spawn();
     }
 }
+
+/// Bump when register_browser writes something new, so installed copies re-register on their next start.
+const REG_VERSION: &str = "2";
 
 /// Register with Windows on every start (quietly) when we aren't yet, or were under the old name or another
 /// exe path (moved, renamed). Then we're listed in Default apps and "Open with"; picking us stays the user's click.
 fn ensure_registration() {
     let Ok(exe) = std::env::current_exe() else { return };
     let base = r"Software\Clients\StartMenuInternet\SimpleBrowse";
-    let name = hooks::reg_str(&format!(r"{base}\Capabilities"), "ApplicationName");
-    if name.as_deref() != Some("SimplyBrowse") || hooks::reg_str(&format!(r"{base}\shell\open\command"), "") != Some(format!("\"{}\"", exe.display())) {
+    if hooks::reg_str(base, "RegVersion").as_deref() != Some(REG_VERSION) || hooks::reg_str(&format!(r"{base}\shell\open\command"), "") != Some(format!("\"{}\"", exe.display())) {
         std::thread::spawn(move || register_browser(&exe, false));
     }
 }
