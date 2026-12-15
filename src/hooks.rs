@@ -534,25 +534,11 @@ pub unsafe fn print(core: &ICoreWebView2) -> R {
     unsafe { core.cast::<ICoreWebView2_16>()?.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER) }
 }
 
-/// Native popup menu at the cursor; returns the chosen id (0 = dismissed). id 0 in `items` = separator.
-pub unsafe fn popup_menu(hwnd: isize, items: &[(u32, &str)]) -> u32 {
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return 0 };
-        for (id, label) in items {
-            let _ = if *id == 0 {
-                AppendMenuW(menu, MF_SEPARATOR, 0, None)
-            } else {
-                AppendMenuW(menu, MF_STRING, *id as usize, &HSTRING::from(*label))
-            };
-        }
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let hwnd = HWND(hwnd as _);
-        let _ = SetForegroundWindow(hwnd);
-        let r = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
-        let _ = DestroyMenu(menu);
-        r.0 as u32
-    }
+/// Mouse position in screen pixels.
+pub fn cursor_pos() -> (i32, i32) {
+    let mut pt = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut pt) };
+    (pt.x, pt.y)
 }
 
 pub unsafe fn is_foreground(hwnd: isize) -> bool {

@@ -119,6 +119,11 @@
                 overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: none; }
   #bms button:hover { background: var(--raise); color: var(--text); }
   #bms .empty { color: var(--faint); font-size: 12px; padding-left: 8px; }
+  #bms .fold { display: flex; align-items: center; gap: 5px; color: var(--text); }
+  #bms .fold svg { width: 14px; height: 14px; color: #e8a317; flex: none; }
+  #bms .name { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+  #bms .name input { height: 22px; width: 200px; padding: 0 8px; border-radius: 11px; border: 1px solid var(--accent); outline: 0;
+                     background: var(--well); color: var(--text); font: 12px "Segoe UI", sans-serif; }
   body { box-shadow: inset 0 -1px 0 var(--line); }
   /* ===== Frutiger Aero skin (matches the app icon): sky glass, split gloss, aqua signal, grass-green shield.
      Gloss lives in box-shadow so hovers animate (gradients can't transition). Private = night sky. ===== */
@@ -175,6 +180,7 @@
   <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5 3 2.5 5.5 5 8"/><path d="M2.5 5.5H10a3.5 3.5 0 0 1 0 7H7"/></symbol>
   <symbol id="i-more" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.4"/></symbol>
   <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></symbol>
   <symbol id="i-x" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></symbol>
   <symbol id="i-ext" viewBox="0 0 16 16"><path d="M3 5.5h2.2a1.6 1.6 0 1 1 3.1 0H11v2.6a1.6 1.6 0 1 1 0 3.1V13.5H3z"/></symbol>
   <symbol id="i-sound" viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10l-3.5-3h-2.5z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.6a6 6 0 0 1 0 8.8"/></symbol>
@@ -357,6 +363,27 @@
     document.body.classList.toggle('night', document.body.classList.contains('private') || theme === 'dark' || (theme === 'auto' && darkMq.matches));
   }
   darkMq.addEventListener('change', () => applyTheme());
+  // Inline name box on the bookmarks bar (new folder / rename). kind 'file': arg = bookmark index; 'rename': arg = old name.
+  let naming = false; // a name box is open: state updates must not redraw it away
+  function askName(kind, arg, def) {
+    naming = true;
+    const box = document.createElement('label'), inp = document.createElement('input');
+    box.className = 'name';
+    box.append(kind === 'file' ? 'New folder name' : 'Rename folder', inp);
+    inp.value = def; inp.maxLength = 60;
+    let gone = false;
+    const end = ok => {
+      if (gone) return; gone = true; naming = false;
+      const n = inp.value.trim();
+      send(ok && n ? (kind === 'file' ? 'bmfile:' + arg + ':' + n : 'bmrename:' + arg + '\t' + n) : 'bmsync:');
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter') end(true); else if (e.key === 'Escape') end(false); };
+    inp.onblur = () => end(false);
+    bms.style.display = 'flex';
+    bms.replaceChildren(box);
+    inp.focus(); inp.select();
+  }
+
   function setState(s) {
     document.body.classList.toggle('private', s.p);
     applyTheme(s.th);
@@ -383,18 +410,30 @@
     renderTabs(s.t);
 
     bms.style.display = s.bm ? 'flex' : 'none';
-    if (s.bm) {
+    if (s.bm && !naming) {
       if (!s.bm.length) {
         const e = document.createElement('span'); e.className = 'empty'; e.textContent = 'Bookmarks appear here. Press Ctrl+D on any page.';
         bms.replaceChildren(e);
       } else {
-        bms.replaceChildren(...s.bm.map(([t, url], i) => {
+        // Folders first (in the order they were made), then the loose bookmarks. Right-click either for options.
+        const folders = [...new Set(s.bm.map(b => b[2]).filter(Boolean))];
+        bms.replaceChildren(...folders.map(f => {
+          const x = document.createElement('button');
+          x.className = 'fold'; x.title = f;
+          x.innerHTML = '<svg class="i"><use href="#i-folder"/></svg>';
+          x.append(f);
+          x.onclick = () => send('bmfolder:' + f);
+          x.oncontextmenu = e => { e.preventDefault(); send('foldermenu:' + f); };
+          return x;
+        }), ...s.bm.map(([t, url, f], i) => {
+          if (f) return null;
           const x = document.createElement('button');
           x.textContent = t || url; x.title = url;
           x.onclick = e => send((e.ctrlKey ? 'bmnew:' : 'bm:') + i);
           x.onauxclick = e => { if (e.button === 1) send('bmnew:' + i); };
+          x.oncontextmenu = e => { e.preventDefault(); send('bmmenu:' + i); };
           return x;
-        }));
+        }).filter(Boolean));
       }
     }
   }

@@ -57,26 +57,29 @@ pub fn sources() -> Vec<Source> {
 }
 
 /// (title, url) of every web bookmark in the profile, folders flattened.
-pub fn bookmarks(profile: &Path) -> Vec<(String, String)> {
+/// (title, url, folder): the bar's own items get folder "", anything in a folder gets its nearest folder's name.
+pub fn bookmarks(profile: &Path) -> Vec<(String, String, String)> {
     let Some(v) = std::fs::read(profile.join("Bookmarks")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
         return vec![];
     };
     let mut out = vec![];
-    for root in v["roots"].as_object().into_iter().flat_map(|o| o.values()) {
-        walk(root, &mut out);
+    for (k, root) in v["roots"].as_object().into_iter().flatten() {
+        let folder = if k == "bookmark_bar" { "" } else { root["name"].as_str().unwrap_or("Other bookmarks") };
+        walk(root, folder, &mut out);
     }
     out
 }
 
-fn walk(n: &Value, out: &mut Vec<(String, String)>) {
+fn walk(n: &Value, folder: &str, out: &mut Vec<(String, String, String)>) {
     if n["type"] == "url"
         && let (Some(t), Some(u)) = (n["name"].as_str(), n["url"].as_str())
         && is_web(u)
     {
-        out.push((t.to_string(), u.to_string()));
+        out.push((t.to_string(), u.to_string(), folder.to_string()));
     }
     for c in n["children"].as_array().into_iter().flatten() {
-        walk(c, out);
+        let f = if c["type"] == "folder" { c["name"].as_str().unwrap_or(folder) } else { folder };
+        walk(c, f, out);
     }
 }
 
@@ -148,12 +151,14 @@ mod tests {
             {"type":"url","name":"Rust","url":"https://rust-lang.org/"},
             {"type":"folder","name":"f","children":[{"type":"url","name":"Ex","url":"http://example.com/"}]},
             {"type":"url","name":"Bad","url":"javascript:alert(1)"}]},
-            "other":{"type":"folder","children":[]}}}"#;
-        let mut out = vec![];
-        for r in serde_json::from_str::<Value>(j).unwrap()["roots"].as_object().unwrap().values() {
-            walk(r, &mut out);
-        }
-        assert_eq!(out, vec![("Rust".into(), "https://rust-lang.org/".into()), ("Ex".into(), "http://example.com/".into())]);
+            "other":{"type":"folder","name":"Other bookmarks","children":[{"type":"url","name":"O","url":"https://o.example/"}]}}}"#;
+        let d = std::env::temp_dir().join(format!("sb-import-test-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("Bookmarks"), j).unwrap();
+        let out = bookmarks(&d);
+        let _ = std::fs::remove_dir_all(&d);
+        let b = |t: &str, u: &str, f: &str| (t.to_string(), u.to_string(), f.to_string());
+        assert_eq!(out, vec![b("Rust", "https://rust-lang.org/", ""), b("Ex", "http://example.com/", "f"), b("O", "https://o.example/", "Other bookmarks")]);
         assert_eq!(unix_time(13_000_000_000_000_000), Some(1_355_526_400));
         assert_eq!(unix_time(0), None);
     }

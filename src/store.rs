@@ -177,8 +177,8 @@ pub struct SessWin {
 
 pub struct Store {
     pub dir: PathBuf,
-    /// (title, url)
-    pub bookmarks: Vec<(String, String)>,
+    /// (title, url, folder); folder "" = straight on the bookmarks bar.
+    pub bookmarks: Vec<(String, String, String)>,
     pub history: Vec<Visit>,
 }
 
@@ -188,9 +188,11 @@ impl Store {
         let read = |f: &str| fs::read_to_string(dir.join(f)).unwrap_or_default();
         let bookmarks = read("bookmarks.tsv")
             .lines()
-            .filter_map(|l| l.split_once('\t'))
-            .filter(|(_, u)| u.starts_with("https://") || u.starts_with("http://"))
-            .map(|(t, u)| (t.to_string(), u.to_string()))
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                Some((f.next()?.to_string(), f.next()?.to_string(), f.next().unwrap_or("").to_string()))
+            })
+            .filter(|(_, u, _)| u.starts_with("https://") || u.starts_with("http://"))
             .collect();
         let mut history: Vec<Visit> = read("history.tsv").lines().filter_map(parse_visit).collect();
         let store_dir = dir.to_path_buf();
@@ -212,8 +214,8 @@ impl Store {
 
     pub fn save_bookmarks(&self) {
         let mut s = String::new();
-        for (t, u) in &self.bookmarks {
-            let _ = writeln!(s, "{}\t{}", clean(t), clean(u));
+        for (t, u, f) in &self.bookmarks {
+            let _ = writeln!(s, "{}\t{}\t{}", clean(t), clean(u), clean(f));
         }
         write_atomic(&self.dir.join("bookmarks.tsv"), &s);
     }
@@ -223,7 +225,7 @@ impl Store {
     }
 
     pub fn is_bookmarked(&self, url: &str) -> bool {
-        self.bookmarks.iter().any(|(_, u)| u == url)
+        self.bookmarks.iter().any(|(_, u, _)| u == url)
     }
 
     /// Append-only: one line per visit, so a busy session never rewrites the whole file.
@@ -243,13 +245,16 @@ impl Store {
     }
 
     /// Merge imported data; returns (new bookmarks, new history entries). Re-importing adds only what is new.
-    pub fn import(&mut self, bms: Vec<(String, String)>, visits: Vec<Visit>) -> (usize, usize) {
+    /// A bookmark already here but loose on the bar takes the folder it has in the other browser.
+    pub fn import(&mut self, bms: Vec<(String, String, String)>, visits: Vec<Visit>) -> (usize, usize) {
         let mut nb = 0;
-        for (t, u) in bms {
-            if !self.is_bookmarked(&u) {
-                self.bookmarks.push((t, u));
-                nb += 1;
+        for (t, u, f) in bms {
+            match self.bookmarks.iter_mut().find(|b| b.1 == u) {
+                None => self.bookmarks.push((t, u, f)),
+                Some(b) if b.2.is_empty() && !f.is_empty() => b.2 = f,
+                Some(_) => continue,
             }
+            nb += 1;
         }
         if nb > 0 {
             self.save_bookmarks();
@@ -282,7 +287,7 @@ impl Store {
             return vec![];
         }
         let mut score: HashMap<&str, u32> = HashMap::new();
-        for (t, u) in &self.bookmarks {
+        for (t, u, _) in &self.bookmarks {
             if u.to_lowercase().contains(&q) || t.to_lowercase().contains(&q) {
                 *score.entry(u).or_default() += 100;
             }
@@ -540,10 +545,28 @@ mod tests {
         st.add_visit("https://docs.rs/", "Docs rust");
         st.add_visit("https://rust-lang.org/", "Rust");
         st.add_visit("https://rust-lang.org/", "Rust"); // back-to-back repeat (pushState loop): dropped
-        st.bookmarks.push(("Crates".into(), "https://crates.io/rust".into()));
+        st.bookmarks.push(("Crates".into(), "https://crates.io/rust".into(), String::new()));
         assert_eq!(st.suggest("RUST"), ["https://crates.io/rust", "https://rust-lang.org/", "https://docs.rs/"]);
         let (reloaded, _, _) = Store::load(&dir);
         assert_eq!(reloaded.history.len(), 3);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bookmark_folders_load_save_and_import() {
+        let dir = std::env::temp_dir().join(format!("rb-bm-{}", now() ^ std::process::id() as u64));
+        let _ = fs::create_dir_all(&dir);
+        // Files from before folders have two columns.
+        fs::write(dir.join("bookmarks.tsv"), "A\thttps://a.example/\nB\thttps://b.example/\tWork\n").unwrap();
+        let (mut st, _, _) = Store::load(&dir);
+        let b = |t: &str, u: &str, f: &str| (t.to_string(), u.to_string(), f.to_string());
+        assert_eq!(st.bookmarks, [b("A", "https://a.example/", ""), b("B", "https://b.example/", "Work")]);
+        // Import files a loose bookmark into its folder, keeps one the user already filed, adds new ones.
+        let n = st.import(vec![b("A", "https://a.example/", "News"), b("B", "https://b.example/", "Other"), b("C", "https://c.example/", "")], vec![]);
+        assert_eq!(n.0, 2);
+        st.save_bookmarks();
+        let (re, _, _) = Store::load(&dir);
+        assert_eq!(re.bookmarks, [b("A", "https://a.example/", "News"), b("B", "https://b.example/", "Work"), b("C", "https://c.example/", "")]);
         let _ = fs::remove_dir_all(dir);
     }
 }

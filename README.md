@@ -63,6 +63,7 @@ You don't have to do anything.
 | I want to… | Do this |
 |---|---|
 | Bring my bookmarks & history from Chrome, Edge, Brave or Vivaldi | **⋯ → Settings → Import** → pick your browser |
+| Put a bookmark in a folder, or delete it | **Right-click** it on the bookmarks bar. Click a folder to see what's inside; the **×** next to each one deletes it |
 | Dark mode | **⋯ → Settings → Theme → Dark** (or *Match Windows*) |
 | Keep Discord / Twitch / music open on the side | Click an icon in the left **sidebar**. Click **+** to add the site you're on |
 | Use less RAM or bandwidth | Click the **MB** number in the toolbar → pick a RAM or network limit |

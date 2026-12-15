@@ -45,6 +45,23 @@ thread_local! {
     static WAKE: std::cell::OnceCell<tao::event_loop::EventLoopProxy<Ev>> = const { std::cell::OnceCell::new() };
 }
 const BAR_HTML: &str = include_str!("bar.html");
+const MENU_HTML: &str = include_str!("menu.html");
+/// Added to an item's id when its x (delete) button is clicked; see menu.html.
+const MENU_DEL: u32 = 1_000_000;
+
+/// What to do with a menu choice: (app, window index, chosen id or 0 if dismissed, target).
+type MenuCb = Box<dyn FnOnce(&mut App, usize, u32, &EventLoopWindowTarget<Ev>)>;
+
+/// One themed pop-up window shared by every menu (Windows' own menus can't take the Aero skin).
+struct Menu {
+    window: Window,
+    view: WebView,
+    ready: bool,
+    queued: Option<String>,
+    at: (i32, i32),
+    owner: u32,
+    cb: Option<MenuCb>,
+}
 const SIDE_HTML: &str = include_str!("side.html");
 /// Sidebar icon strip and docked-panel widths (logical px).
 const SIDE_W: f64 = 44.0;
@@ -90,6 +107,15 @@ pub enum Cmd {
     PanelMenu(usize),
     Suggest(String),
     OpenBookmark(usize, bool),
+    /// Bookmarks bar: right-click a bookmark (index) / click a folder / right-click a folder.
+    BmMenu(usize),
+    BmFolder(String),
+    FolderMenu(String),
+    /// Put bookmark `index` in a folder ("" = loose on the bar).
+    BmFile(usize, String),
+    BmRename(String, String),
+    /// Redraw the bar (name box cancelled).
+    BmSync,
     WinClose,
     WinMin,
     WinMax,
@@ -135,6 +161,8 @@ pub enum Ev {
     /// Installed extensions: (id, name, enabled).
     Extensions(Vec<(String, String, bool)>),
     ExtAdded(Result<String, String>, PathBuf),
+    /// From the menu window: "ready", "sz:w:h", "pick:id".
+    Menu(String),
 }
 
 struct Tab {
@@ -221,6 +249,7 @@ struct App {
     exts: Vec<(String, String, bool)>,
     /// Auto-update status line for the settings page.
     upd: String,
+    menu: Option<Menu>,
 }
 
 /// URLs/files passed on the command line (from Windows when we're the default browser).
@@ -293,6 +322,7 @@ fn main() {
         dl_ui: Instant::now(),
         next_sweep: Instant::now() + SWEEP_EVERY,
         next_meter: Instant::now(),
+        menu: None,
         restarting: false,
         instance,
         exts: Vec::new(),
@@ -377,9 +407,14 @@ fn main() {
                     // macOS-style: traffic lights go grey when the window is inactive.
                     // tao reports "unfocused" when focus merely moves into a webview child, so ask Windows
                     // whether our top-level window is the foreground one.
-                    WindowEvent::Focused(_) => {
+                    WindowEvent::Focused(on) => {
+                        // Backstop for a menu that never got focus (so never saw a blur): clicking a browser window closes it.
+                        if on && app.menu.as_ref().is_some_and(|m| m.cb.is_some()) {
+                            app.menu_msg("pick:0", target);
+                        }
                         for w in &app.wins {
-                            let on = unsafe { hooks::is_foreground(w.window.hwnd()) };
+                            let menu_open = app.menu.as_ref().is_some_and(|m| m.cb.is_some() && m.owner == w.key);
+                            let on = menu_open || unsafe { hooks::is_foreground(w.window.hwnd()) };
                             let _ = w.bar.evaluate_script(&format!("setActive({on})"));
                         }
                     }
@@ -688,24 +723,26 @@ impl App {
     }
 
     /// Toolbar puzzle button: pick an extension to open its popup, or manage them.
-    fn ext_menu(&mut self, wi: usize) {
-        let mut items: Vec<(u32, &str)> = self.exts.iter().enumerate().filter(|(_, e)| e.2).map(|(i, e)| (i as u32 + 10, e.1.as_str())).collect();
+    fn ext_menu(&mut self, wi: usize, target: &EventLoopWindowTarget<Ev>) {
+        let names: Vec<(u32, String)> = self.exts.iter().enumerate().filter(|(_, e)| e.2).map(|(i, e)| (i as u32 + 10, e.1.clone())).collect();
+        let mut items: Vec<(u32, &str)> = names.iter().map(|(i, n)| (*i, n.as_str())).collect();
         if !items.is_empty() {
             items.push((0, ""));
         }
         items.push((1, "Manage extensions"));
-        match unsafe { hooks::popup_menu(self.wins[wi].window.hwnd(), &items) } {
+        self.show_menu(wi, &items, false, target, Box::new(|app, wi, pick, _| match pick {
             0 => {}
             1 => {
-                let url = self.settings.borrow().to_url("rb://settings");
-                let n = self.add_tab(wi, url, false, None);
-                self.activate(wi, n);
+                let url = app.settings.borrow().to_url("rb://settings");
+                let n = app.add_tab(wi, url, false, None);
+                app.activate(wi, n);
             }
             i => {
-                let id = self.exts[(i - 10) as usize].0.clone();
-                self.open_ext_popup(wi, &id);
+                if let Some(id) = app.exts.get((i - 10) as usize).map(|e| e.0.clone()) {
+                    app.open_ext_popup(wi, &id);
+                }
             }
-        }
+        }));
     }
 
     /// WebView2 has no extension toolbar, so an extension's popup page opens as a tab.
@@ -766,10 +803,109 @@ impl App {
     }
 
     /// Webview backdrop before a page paints: matches the theme, so nothing flashes the wrong colour.
+    fn night(&self, private: bool) -> bool {
+        let t = &self.settings.borrow().theme;
+        private || t == "dark" || (t == "auto" && hooks::system_dark())
+    }
+
     fn bg(&self, private: bool) -> (u8, u8, u8, u8) {
-        let t = self.settings.borrow().theme.clone();
-        let dark = private || t == "dark" || (t == "auto" && hooks::system_dark());
-        if dark { (16, 44, 77, 255) } else { (226, 241, 251, 255) }
+        if self.night(private) { (16, 44, 77, 255) } else { (226, 241, 251, 255) }
+    }
+
+    /// Open a themed menu at the mouse. Items: (id, label); id 0 = separator. `del`: ids >= 1000 get a
+    /// delete button that answers id + MENU_DEL. `cb` runs once with the choice (0 = dismissed).
+    fn show_menu(&mut self, wi: usize, items: &[(u32, &str)], del: bool, target: &EventLoopWindowTarget<Ev>, cb: MenuCb) {
+        if self.menu.is_none() {
+            self.menu = self.make_menu(target);
+        }
+        let night = self.night(self.wins[wi].private);
+        let owner = self.wins[wi].key;
+        let Some(m) = &mut self.menu else { return };
+        let list: Vec<String> = items.iter().map(|(i, l)| format!("[{i},{}]", js_str(l))).collect();
+        let js = format!("show([{}],{del},{night})", list.join(","));
+        m.at = hooks::cursor_pos();
+        m.owner = owner;
+        m.cb = Some(cb);
+        if m.ready {
+            let _ = m.view.evaluate_script(&js);
+        } else {
+            m.queued = Some(js);
+        }
+    }
+
+    fn make_menu(&mut self, target: &EventLoopWindowTarget<Ev>) -> Option<Menu> {
+        let window = WindowBuilder::new()
+            .with_title("SimpleBrowse menu")
+            .with_decorations(false)
+            .with_undecorated_shadow(true)
+            .with_visible(false)
+            .with_resizable(false)
+            .with_always_on_top(true)
+            .with_skip_taskbar(true)
+            .with_background_color(self.bg(false))
+            .with_inner_size(tao::dpi::LogicalSize::new(240.0, 100.0))
+            .build(target)
+            .ok()?;
+        unsafe { hooks::round_corners(window.hwnd()) };
+        let p = self.proxy.clone();
+        let view = builder(&mut self.ctx, &self.env)
+            .with_html(MENU_HTML)
+            .with_bounds(rect(0.0, 0.0, 240.0, 100.0))
+            .with_drag_drop_handler(|_| true)
+            .with_ipc_handler(move |req| {
+                let _ = p.send_event(Ev::Menu(req.body().clone()));
+            })
+            .build_as_child(&window)
+            .ok()?;
+        Some(Menu { window, view, ready: false, queued: None, at: (0, 0), owner: 0, cb: None })
+    }
+
+    fn menu_msg(&mut self, msg: &str, target: &EventLoopWindowTarget<Ev>) {
+        let Some(m) = &mut self.menu else { return };
+        let (k, v) = msg.split_once(':').unwrap_or((msg, ""));
+        match k {
+            "ready" => {
+                m.ready = true;
+                if let Some(js) = m.queued.take() {
+                    let _ = m.view.evaluate_script(&js);
+                }
+            }
+            "sz" => {
+                let Some((w, h)) = v.split_once(':').and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))) else { return };
+                let (x, y) = m.at;
+                // Move first so the scale factor and monitor are the ones under the mouse.
+                // shortcut: content was measured at the old monitor's scale; mixed-DPI setups may be a few px off.
+                m.window.set_outer_position(PhysicalPosition::new(x, y));
+                let sf = m.window.scale_factor();
+                let (pw, ph) = ((w * sf) as i32, (h * sf) as i32);
+                let (mut nx, mut ny) = (x, y);
+                if let Some(mon) = m.window.current_monitor() {
+                    let (mp, ms) = (mon.position(), mon.size());
+                    nx = nx.min(mp.x + ms.width as i32 - pw).max(mp.x);
+                    if ny + ph > mp.y + ms.height as i32 {
+                        ny = (y - ph).max(mp.y); // no room below the mouse: open upward
+                    }
+                }
+                m.window.set_outer_position(PhysicalPosition::new(nx, ny));
+                m.window.set_inner_size(PhysicalSize::new(pw as u32, ph as u32));
+                let _ = m.view.set_bounds(rect(0.0, 0.0, w, h));
+                m.window.set_visible(true);
+                m.window.set_focus();
+                let _ = m.view.focus();
+            }
+            "pick" => {
+                let n = v.parse().unwrap_or(0);
+                m.window.set_visible(false);
+                let (cb, owner) = (m.cb.take(), m.owner);
+                if let Some(wi) = self.wins.iter().position(|w| w.key == owner) {
+                    self.wins[wi].window.set_focus();
+                    if let Some(cb) = cb {
+                        cb(self, wi, n, target);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn sync_sides(&self) {
@@ -810,12 +946,12 @@ impl App {
     }
 
     /// Toolbar RAM chip: limiter settings in one menu.
-    fn gx_menu(&mut self, wi: usize) {
+    fn gx_menu(&mut self, wi: usize, target: &EventLoopWindowTarget<Ev>) {
         let (ram, net, side) = {
             let s = self.settings.borrow();
             (s.ram_mb, s.net_mbps, s.sidebar)
         };
-        let mark = |on: bool, l: &str| format!("{}{l}", if on { "\u{2713}  " } else { "     " });
+        let mark = |on: bool, l: &str| format!("{}{l}", if on { "\u{2713}" } else { "" });
         let rams = [(0, "RAM limit: off"), (1024, "RAM limit: 1 GB"), (2048, "RAM limit: 2 GB"), (4096, "RAM limit: 4 GB")];
         let nets = [(0, "Network limit: off"), (1, "Network limit: 1 Mbit/s"), (5, "Network limit: 5 Mbit/s"), (20, "Network limit: 20 Mbit/s")];
         let mut labels: Vec<(u32, String)> = rams.iter().enumerate().map(|(i, (v, l))| (10 + i as u32, mark(*v == ram, l))).collect();
@@ -824,7 +960,10 @@ impl App {
         labels.push((0, String::new()));
         labels.push((30, mark(side, "Sidebar")));
         let items: Vec<(u32, &str)> = labels.iter().map(|(i, l)| (*i, l.as_str())).collect();
-        let pick = unsafe { hooks::popup_menu(self.wins[wi].window.hwnd(), &items) };
+        self.show_menu(wi, &items, false, target, Box::new(move |app, _, pick, _| app.gx_pick(pick, &rams, &nets)));
+    }
+
+    fn gx_pick(&mut self, pick: u32, rams: &[(u32, &str)], nets: &[(u32, &str)]) {
         {
             let mut s = self.settings.borrow_mut();
             match pick {
@@ -1113,8 +1252,8 @@ impl App {
         js.push_str("],bm:");
         if s.bookmarks_bar {
             js.push('[');
-            for (title, url) in &self.store.bookmarks {
-                let _ = write!(js, "[{},{}],", js_str(title), js_str(url));
+            for (title, url, folder) in &self.store.bookmarks {
+                let _ = write!(js, "[{},{},{}],", js_str(title), js_str(url), js_str(folder));
             }
             js.push(']');
         } else {
@@ -1172,8 +1311,8 @@ impl App {
             let _ = write!(j, "{},", js_str(n));
         }
         j.push_str("],b:[");
-        for (t, u) in &self.store.bookmarks {
-            let _ = write!(j, "[{},{}],", js_str(t), js_str(u));
+        for (t, u, f) in &self.store.bookmarks {
+            let _ = write!(j, "[{},{},{}],", js_str(t), js_str(u), js_str(f));
         }
         j.push_str("],h:[");
         for v in self.store.history.iter().rev().take(HISTORY_SHOWN) {
@@ -1408,6 +1547,7 @@ impl App {
                 self.painted(id);
                 self.cosmetic(id);
             }
+            Ev::Menu(msg) => self.menu_msg(&msg, target),
             Ev::Wake => {} // OPEN_PENDING is handled at the top of the loop
             Ev::Extensions(mut v) => {
                 // Only what the user installed: WebView2's built-ins (PDF viewer...) must not be removable here.
@@ -1550,11 +1690,11 @@ impl App {
                 }
                 let (url, title) = (t.url.clone(), t.title.clone());
                 let bm = &mut self.store.bookmarks;
-                match bm.iter().position(|(_, u)| *u == url) {
+                match bm.iter().position(|(_, u, _)| *u == url) {
                     Some(i) => {
                         bm.remove(i);
                     }
-                    None => bm.push((title, url)),
+                    None => bm.push((title, url, String::new())),
                 }
                 self.store.save_bookmarks();
                 self.sync_all();
@@ -1598,10 +1738,10 @@ impl App {
             }
             Cmd::Zoom(dir) => self.zoom(wi, dir),
             Cmd::Menu => self.app_menu(wi, target),
-            Cmd::TabMenu(id) => self.tab_menu(wi, id),
+            Cmd::TabMenu(id) => self.tab_menu(wi, id, target),
             Cmd::Mute(id) => self.toggle_mute(id),
-            Cmd::Ext => self.ext_menu(wi),
-            Cmd::Gx => self.gx_menu(wi),
+            Cmd::Ext => self.ext_menu(wi, target),
+            Cmd::Gx => self.gx_menu(wi, target),
             Cmd::Panel(i) => self.toggle_panel(wi, i),
             Cmd::PanelAdd => {
                 let url = self.wins[wi].tabs[self.wins[wi].active].url.clone();
@@ -1614,26 +1754,26 @@ impl App {
                 }
                 self.sync_sides();
             }
-            Cmd::PanelMenu(i) => {
-                if unsafe { hooks::popup_menu(self.wins[wi].window.hwnd(), &[(1, "Remove from sidebar")]) } == 1 {
+            Cmd::PanelMenu(i) => self.show_menu(wi, &[(1, "Remove from sidebar")], false, target, Box::new(move |app, _, pick, _| {
+                if pick == 1 {
                     let removed = {
-                        let mut s = self.settings.borrow_mut();
+                        let mut s = app.settings.borrow_mut();
                         let u = (i < s.panels.len()).then(|| s.panels.remove(i));
-                        self.store.save_settings(&s);
+                        app.store.save_settings(&s);
                         u
                     };
-                    for w in &mut self.wins {
+                    for w in &mut app.wins {
                         w.panels.retain(|(u, _)| Some(u) != removed.as_ref());
                         if w.panel.is_some() && w.panel == removed {
                             w.panel = None;
                         }
                     }
-                    for i in 0..self.wins.len() {
-                        self.layout(i);
+                    for i in 0..app.wins.len() {
+                        app.layout(i);
                     }
-                    self.sync_sides();
+                    app.sync_sides();
                 }
-            }
+            })),
             Cmd::Move(id, to) => {
                 let w = &mut self.wins[wi];
                 if let Some(from) = w.tabs.iter().position(|t| t.id == id) {
@@ -1655,8 +1795,29 @@ impl App {
                 js.push_str("])");
                 let _ = self.wins[wi].bar.evaluate_script(&js);
             }
+            Cmd::BmMenu(i) => self.bm_menu(wi, i, target),
+            Cmd::BmFolder(f) => self.folder_open_menu(wi, f, target),
+            Cmd::FolderMenu(f) => self.folder_menu(wi, f, target),
+            Cmd::BmSync => self.sync(wi),
+            Cmd::BmFile(i, f) => {
+                // Name box input: one line, no tabs (the file is tab-separated), sane length.
+                let f: String = f.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+                if let Some(b) = self.store.bookmarks.get_mut(i) {
+                    b.2 = f;
+                }
+                self.bm_changed();
+            }
+            Cmd::BmRename(old, new) => {
+                let new: String = new.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+                if !new.is_empty() {
+                    for b in self.store.bookmarks.iter_mut().filter(|b| b.2 == old) {
+                        b.2 = new.clone();
+                    }
+                }
+                self.bm_changed();
+            }
             Cmd::OpenBookmark(i, new_tab) => {
-                let Some((_, url)) = self.store.bookmarks.get(i).cloned() else { return };
+                let Some((_, url, _)) = self.store.bookmarks.get(i).cloned() else { return };
                 if new_tab {
                     let ti = self.add_tab(wi, url, false, Some(active + 1));
                     self.activate(wi, ti);
@@ -1711,7 +1872,10 @@ impl App {
             (14, "Settings"),
             (15, "Close window"),
         ];
-        let choice = unsafe { hooks::popup_menu(self.wins[wi].window.hwnd(), &items) };
+        self.show_menu(wi, &items, false, target, Box::new(|app, wi, choice, target| app.app_pick(wi, choice, target)));
+    }
+
+    fn app_pick(&mut self, wi: usize, choice: u32, target: &EventLoopWindowTarget<Ev>) {
         let cmd = match choice {
             1 => Cmd::New,
             2 => Cmd::NewWindow(false),
@@ -1743,7 +1907,127 @@ impl App {
         self.command(wi, cmd, target);
     }
 
-    fn tab_menu(&mut self, wi: usize, id: u32) {
+    fn bm_changed(&mut self) {
+        self.store.save_bookmarks();
+        self.sync_all();
+        self.refresh_internal();
+    }
+
+    fn folders(&self) -> Vec<String> {
+        let mut f: Vec<String> = vec![];
+        for b in &self.store.bookmarks {
+            if !b.2.is_empty() && !f.contains(&b.2) {
+                f.push(b.2.clone());
+            }
+        }
+        f
+    }
+
+    /// Right-click a bookmark: open, file into a folder, delete.
+    fn bm_menu(&mut self, wi: usize, i: usize, target: &EventLoopWindowTarget<Ev>) {
+        let Some((_, url, cur)) = self.store.bookmarks.get(i).cloned() else { return };
+        let folders = self.folders();
+        let labels: Vec<String> = folders.iter().map(|f| format!("Move to \u{201c}{f}\u{201d}")).collect();
+        let mut items: Vec<(u32, &str)> = vec![(1, "Open in new tab"), (0, "")];
+        items.extend(folders.iter().zip(&labels).enumerate().filter(|(_, (f, _))| **f != cur).map(|(k, (_, l))| (10 + k as u32, l.as_str())));
+        if !cur.is_empty() {
+            items.push((2, "Move out of folder"));
+        }
+        items.extend([(3, "New folder\u{2026}"), (0, ""), (4, "Delete bookmark\tDel")]);
+        self.show_menu(wi, &items, false, target, Box::new(move |app, wi, pick, target| {
+            // Find it again by URL: the list may have changed while the menu was open.
+            let Some(i) = app.store.bookmarks.iter().position(|b| b.1 == url) else { return };
+            match pick {
+                1 => app.command(wi, Cmd::OpenBookmark(i, true), target),
+                2 => app.command(wi, Cmd::BmFile(i, String::new()), target),
+                3 => {
+                    let _ = app.wins[wi].bar.evaluate_script(&format!("askName('file',{i},'')"));
+                    let _ = app.wins[wi].bar.focus();
+                }
+                4 => {
+                    app.store.bookmarks.remove(i);
+                    app.bm_changed();
+                }
+                k @ 10.. => {
+                    if let Some(f) = folders.get((k - 10) as usize) {
+                        app.store.bookmarks[i].2 = f.clone();
+                        app.bm_changed();
+                    }
+                }
+                _ => {}
+            }
+        }));
+    }
+
+    /// Click a folder on the bar: its bookmarks (x deletes one and keeps the menu open), then "open all".
+    fn folder_open_menu(&mut self, wi: usize, folder: String, target: &EventLoopWindowTarget<Ev>) {
+        let inside: Vec<String> = self.store.bookmarks.iter().filter(|b| b.2 == folder).map(|b| b.1.clone()).collect();
+        if inside.is_empty() {
+            return;
+        }
+        let labels: Vec<String> = self.store.bookmarks.iter().filter(|b| b.2 == folder).map(|b| if b.0.is_empty() { b.1.clone() } else { b.0.clone() }).collect();
+        let mut items: Vec<(u32, &str)> = labels.iter().enumerate().map(|(k, l)| (1000 + k as u32, l.as_str())).collect();
+        items.extend([(0, ""), (1, "Open all in new tabs")]);
+        self.show_menu(wi, &items, true, target, Box::new(move |app, wi, pick, target| {
+            let find = |app: &App, k: u32| inside.get(k as usize).and_then(|u| app.store.bookmarks.iter().position(|b| b.1 == *u));
+            match pick {
+                1 => app.open_all(wi, &folder),
+                d if d >= MENU_DEL => {
+                    if let Some(i) = find(app, d - MENU_DEL - 1000) {
+                        app.store.bookmarks.remove(i);
+                        app.bm_changed();
+                        // Reopen in the same spot so several can be deleted in a row.
+                        let at = app.menu.as_ref().map(|m| m.at);
+                        app.folder_open_menu(wi, folder, target);
+                        if let (Some(m), Some(at)) = (&mut app.menu, at) {
+                            m.at = at;
+                        }
+                    }
+                }
+                k @ 1000.. => {
+                    if let Some(i) = find(app, k - 1000) {
+                        app.command(wi, Cmd::OpenBookmark(i, false), target);
+                    }
+                }
+                _ => {}
+            }
+        }));
+    }
+
+    fn open_all(&mut self, wi: usize, folder: &str) {
+        let urls: Vec<String> = self.store.bookmarks.iter().filter(|b| b.2 == folder).map(|b| b.1.clone()).collect();
+        let first = urls.into_iter().map(|u| self.add_tab(wi, u, false, None)).min();
+        if let Some(n) = first {
+            self.activate(wi, n);
+        }
+    }
+
+    /// Right-click a folder on the bar.
+    fn folder_menu(&mut self, wi: usize, folder: String, target: &EventLoopWindowTarget<Ev>) {
+        let n = self.store.bookmarks.iter().filter(|b| b.2 == folder).count();
+        let del = format!("Delete folder and its {n} bookmark{}", if n == 1 { "" } else { "s" });
+        let items = [(1, "Open all in new tabs"), (2, "Rename folder\u{2026}"), (0, ""), (3, "Remove folder, keep bookmarks"), (4, del.as_str())];
+        self.show_menu(wi, &items, false, target, Box::new(move |app, wi, pick, _| match pick {
+            1 => app.open_all(wi, &folder),
+            2 => {
+                let _ = app.wins[wi].bar.evaluate_script(&format!("askName('rename',{},{})", js_str(&folder), js_str(&folder)));
+                let _ = app.wins[wi].bar.focus();
+            }
+            3 => {
+                for b in app.store.bookmarks.iter_mut().filter(|b| b.2 == folder) {
+                    b.2.clear();
+                }
+                app.bm_changed();
+            }
+            4 => {
+                app.store.bookmarks.retain(|b| b.2 != folder);
+                app.bm_changed();
+            }
+            _ => {}
+        }));
+    }
+
+    fn tab_menu(&mut self, wi: usize, id: u32, target: &EventLoopWindowTarget<Ev>) {
         let Some(ti) = self.wins[wi].tabs.iter().position(|t| t.id == id) else { return };
         let pinned = self.wins[wi].tabs[ti].pinned;
         let items = [
@@ -1755,7 +2039,13 @@ impl App {
             (4, "Close tab"),
             (5, "Close other tabs"),
         ];
-        match unsafe { hooks::popup_menu(self.wins[wi].window.hwnd(), &items) } {
+        self.show_menu(wi, &items, false, target, Box::new(move |app, wi, pick, _| app.tab_pick(wi, id, pinned, pick)));
+    }
+
+    fn tab_pick(&mut self, wi: usize, id: u32, pinned: bool, pick: u32) {
+        // The tab may have moved or closed while the menu was open.
+        let Some(ti) = self.wins[wi].tabs.iter().position(|t| t.id == id) else { return };
+        match pick {
             1 => {
                 if let Some(v) = &self.wins[wi].tabs[ti].view {
                     let _ = unsafe { v.webview().Reload() };
@@ -1802,8 +2092,7 @@ impl App {
                     && i < self.store.bookmarks.len()
                 {
                     self.store.bookmarks.remove(i);
-                    self.store.save_bookmarks();
-                    self.sync_all();
+                    self.bm_changed();
                 }
             }
             "clearhistory" => {
@@ -2049,6 +2338,18 @@ fn parse_bar_cmd(msg: &str) -> Option<Cmd> {
                 "mute" => Cmd::Mute(v.parse().ok()?),
                 "bm" => Cmd::OpenBookmark(v.parse().ok()?, false),
                 "bmnew" => Cmd::OpenBookmark(v.parse().ok()?, true),
+                "bmmenu" => Cmd::BmMenu(v.parse().ok()?),
+                "bmfolder" => Cmd::BmFolder(v.into()),
+                "foldermenu" => Cmd::FolderMenu(v.into()),
+                "bmsync" => Cmd::BmSync,
+                "bmfile" => {
+                    let (i, f) = v.split_once(':')?;
+                    Cmd::BmFile(i.parse().ok()?, f.into())
+                }
+                "bmrename" => {
+                    let (a, b) = v.split_once('\t')?;
+                    Cmd::BmRename(a.into(), b.into())
+                }
                 "move" => {
                     let (id, to) = v.split_once(':')?;
                     Cmd::Move(id.parse().ok()?, to.parse().ok()?)

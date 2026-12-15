@@ -26,6 +26,7 @@
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 32px; }
   .row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); min-height: 48px; }
   .row:last-child { border-bottom: 0; }
+  .fold { padding: 14px 16px 6px; font-weight: 600; font-size: 13px; color: var(--dim); border-bottom: 1px solid var(--line); }
   .row .grow { flex: 1; min-width: 0; }
   .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .sub { color: var(--dim); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 2px; }
@@ -249,11 +250,17 @@
     $('updbtn').hidden = !/restart/.test(d.upd);
     // Bookmarks
     const bl = $('blist');
-    bl.replaceChildren(...d.b.map(([t, url], i) => {
-      const r = el('div', 'row'), g = el('div', 'grow');
-      g.append(link(url, t), el('div', 'sub url', url));
-      const rm = el('button', 'mini danger', 'Remove'); rm.onclick = () => send('rmbm:' + i);
-      r.append(g, rm); return r;
+    // Loose bookmarks first, then one group per folder.
+    const groups = [...new Set(['', ...d.b.map(b => b[2])])];
+    bl.replaceChildren(...groups.flatMap(f => {
+      const rows = d.b.map(([t, url, bf], i) => {
+        if (bf !== f) return null;
+        const r = el('div', 'row'), g = el('div', 'grow');
+        g.append(link(url, t), el('div', 'sub url', url));
+        const rm = el('button', 'mini danger', 'Remove'); rm.onclick = () => send('rmbm:' + i);
+        r.append(g, rm); return r;
+      }).filter(Boolean);
+      return f && rows.length ? [el('div', 'fold', f), ...rows] : rows;
     }));
     if (!d.b.length) bl.replaceChildren(el('div', 'empty', 'No bookmarks yet. Press the star in the address bar or Ctrl+D.'));
     renderDl(d.d);
