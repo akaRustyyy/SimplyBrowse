@@ -1106,6 +1106,7 @@ impl App {
             self.open_urls(urls);
         }
         if let Some(w) = self.wins.iter().find(|w| !w.private) {
+            w.window.set_minimized(false);
             w.window.set_focus();
         }
     }

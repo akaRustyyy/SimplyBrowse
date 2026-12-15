@@ -611,6 +611,13 @@ pub unsafe fn notify_running() {
         let _ = EnumWindows(Some(each), LPARAM(&mut found as *mut HWND as isize));
         if !found.is_invalid() {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
+            // We were just launched by the user's click, so Windows lets *us* raise a window; the running copy
+            // asking for focus itself is often refused (it would only flash in the taskbar).
+            use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+            if IsIconic(found).as_bool() {
+                let _ = ShowWindow(found, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(found);
             let _ = PostMessageW(Some(found), open_message(), WPARAM(0), LPARAM(0));
         }
     }
