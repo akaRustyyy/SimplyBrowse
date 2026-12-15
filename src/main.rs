@@ -292,7 +292,7 @@ fn main() {
         new
     });
     if test_dir.is_none() {
-        refresh_registration();
+        ensure_registration();
     }
     unsafe { hooks::tie_children() };
     let (store, settings, session) = Store::load(&dir);
@@ -2363,12 +2363,13 @@ fn register_browser(exe: &std::path::Path, open: bool) {
     }
 }
 
-/// Already registered but under the old name or another exe path (moved, renamed): quietly fix it.
-fn refresh_registration() {
+/// Register with Windows on every start (quietly) when we aren't yet, or were under the old name or another
+/// exe path (moved, renamed). Then we're listed in Default apps and "Open with"; picking us stays the user's click.
+fn ensure_registration() {
     let Ok(exe) = std::env::current_exe() else { return };
     let base = r"Software\Clients\StartMenuInternet\SimpleBrowse";
-    let Some(name) = hooks::reg_str(&format!(r"{base}\Capabilities"), "ApplicationName") else { return };
-    if name != "SimplyBrowse" || hooks::reg_str(&format!(r"{base}\shell\open\command"), "") != Some(format!("\"{}\"", exe.display())) {
+    let name = hooks::reg_str(&format!(r"{base}\Capabilities"), "ApplicationName");
+    if name.as_deref() != Some("SimplyBrowse") || hooks::reg_str(&format!(r"{base}\shell\open\command"), "") != Some(format!("\"{}\"", exe.display())) {
         std::thread::spawn(move || register_browser(&exe, false));
     }
 }
