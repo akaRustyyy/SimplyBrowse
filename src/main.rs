@@ -1331,6 +1331,14 @@ impl App {
         for v in self.internal_views() {
             let _ = v.evaluate_script(&js);
         }
+        // Toolbar button: how many are running and their combined progress (-1 = size unknown).
+        let active: Vec<_> = self.downloads.iter().filter(|d| d.info.state == "active").map(|d| &d.info).collect();
+        let (got, total) = active.iter().fold((0i64, 0i64), |(g, t), i| (g + i.received, t + i.total.max(0)));
+        let pct = if total > 0 && active.iter().all(|i| i.total > 0) { got * 100 / total } else { -1 };
+        let js = format!("setDl({},{},{pct})", self.downloads.len(), active.len());
+        for w in &self.wins {
+            let _ = w.bar.evaluate_script(&js);
+        }
     }
 
     fn internal_json(&self) -> String {
@@ -2409,6 +2417,7 @@ fn parse_bar_cmd(msg: &str) -> Option<Cmd> {
         "zoomreset" => Cmd::Zoom(0),
         "menu" => Cmd::Menu,
         "makedefault" => Cmd::MakeDefault,
+        "downloads" => Cmd::Page("downloads"),
         "asklater" => Cmd::AskLater,
         "asknever" => Cmd::AskNever,
         "wclose" => Cmd::WinClose,

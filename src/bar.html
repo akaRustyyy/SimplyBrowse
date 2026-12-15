@@ -125,6 +125,16 @@
   #ask button:hover { background: var(--raise); box-shadow: var(--gloss); color: var(--text); }
   #ask .go, #ask .go:hover { color: #fff; font-weight: 600; background: linear-gradient(#5fd3ff, #0f9be6 55%, #0a86cf);
                              box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 1px 2px rgba(0,60,120,.3); }
+  #dl { position: relative; }
+  #dl #dlbar { position: absolute; left: 5px; right: 5px; bottom: 3px; height: 2px; border-radius: 1px; background: var(--line); overflow: hidden; display: none; }
+  #dl.on #dlbar { display: block; }
+  #dl #dlbar::after { content: ""; position: absolute; inset: 0; width: var(--p, 30%); background: linear-gradient(90deg, #42d0ff, var(--accent)); }
+  #dl.on.unk #dlbar::after { animation: dlslide 1.1s linear infinite; }
+  @keyframes dlslide { from { transform: translateX(-100%); } to { transform: translateX(330%); } }
+  #dl.on svg { color: var(--accent); }
+  #dl #dln { position: absolute; top: 1px; right: 1px; min-width: 13px; height: 13px; padding: 0 3px; border-radius: 7px; font: 600 9px/13px "Segoe UI", sans-serif;
+             background: var(--accent); color: #fff; display: none; }
+  #dl.on #dln { display: block; }
   #bms .fold { display: flex; align-items: center; gap: 5px; color: var(--text); }
   #bms .fold svg { width: 14px; height: 14px; color: #e8a317; flex: none; }
   #bms .name { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
@@ -187,6 +197,7 @@
   <symbol id="i-more" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.4"/></symbol>
   <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
   <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></symbol>
   <symbol id="i-x" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></symbol>
   <symbol id="i-ext" viewBox="0 0 16 16"><path d="M3 5.5h2.2a1.6 1.6 0 1 1 3.1 0H11v2.6a1.6 1.6 0 1 1 0 3.1V13.5H3z"/></symbol>
   <symbol id="i-sound" viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10l-3.5-3h-2.5z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.6a6 6 0 0 1 0 8.8"/></symbol>
@@ -223,6 +234,8 @@
     <button id="star" title="Bookmark this page (Ctrl+D)" aria-label="Bookmark this page" onclick="send('star')"><svg class="i"><use href="#i-star"/></svg></button>
   </div>
   <button id="gx" title="RAM used by SimplyBrowse. Click for RAM limit, network limit and sidebar" aria-label="RAM and limiters" onclick="send('gx')"><span id="ram">-</span><i id="ramfill"></i></button>
+  <button class="ib" id="dl" title="Downloads (Ctrl+J)" aria-label="Downloads" onclick="send('downloads')" style="display:none">
+    <svg class="i"><use href="#i-dl"/></svg><i id="dlbar"></i><b id="dln"></b></button>
   <button class="ib" title="Extensions" aria-label="Extensions" onclick="send('ext')"><svg class="i"><use href="#i-ext"/></svg></button>
   <button id="shield" title="Ad blocking: click to turn off for this site" aria-label="Ad blocking" onclick="send('shield')"><svg class="i"><use href="#i-shield"/></svg><b id="b">0</b></button>
   <button class="ib" title="Reopen closed tab (Ctrl+Shift+T)" aria-label="Reopen closed tab" onclick="send('reopen')"><svg class="i"><use href="#i-undo"/></svg></button>
@@ -394,6 +407,18 @@
     bms.style.display = 'flex';
     bms.replaceChildren(box);
     inp.focus(); inp.select();
+  }
+
+  // Downloads button: shown once anything was downloaded; progress bar + count while some are running.
+  function setDl(all, active, pct) {
+    const d = $('dl');
+    d.style.display = all ? '' : 'none'; // .ib's display would beat the hidden attribute
+    d.classList.toggle('on', active > 0);
+    d.classList.toggle('unk', pct < 0);
+    d.style.setProperty('--p', (pct < 0 ? 30 : pct) + '%');
+    $('dln').textContent = active > 1 ? active : '';
+    $('dln').style.display = active > 1 ? '' : 'none';
+    d.title = active ? active + ' downloading' + (pct >= 0 ? ', ' + pct + '%' : '') + ' (Ctrl+J)' : 'Downloads (Ctrl+J)';
   }
 
   function setState(s) {
