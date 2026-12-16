@@ -48,6 +48,10 @@ pub struct Settings {
     pub ask_default: bool,
     /// Lock-in mode: short-form video feeds (Shorts, Reels, TikTok...) are blocked.
     pub lockin: bool,
+    /// Ask where to save each download; off = straight into `save_dir`.
+    pub ask_save: bool,
+    /// Folder last picked for a download (empty = Windows' Downloads).
+    pub save_dir: String,
 }
 
 impl Default for Settings {
@@ -71,6 +75,8 @@ impl Default for Settings {
             theme: "auto".into(),
             ask_default: true,
             lockin: false,
+            ask_save: true,
+            save_dir: String::new(),
         }
     }
 }
@@ -92,6 +98,8 @@ impl Settings {
                 "theme" if ["auto", "light", "dark"].contains(&v) => x.theme = v.into(),
                 "askdefault" => x.ask_default = v == "1",
                 "lockin" => x.lockin = v == "1",
+                "asksave" => x.ask_save = v == "1",
+                "savedir" => x.save_dir = v.into(),
                 "allow" => {
                     x.allow.insert(v.into());
                 }
@@ -120,6 +128,7 @@ impl Settings {
             b(self.bookmarks_bar)
         );
         let _ = writeln!(s, "sidebar={}\nram_mb={}\nnet_mbps={}\ntheme={}\naskdefault={}\nlockin={}", b(self.sidebar), self.ram_mb, self.net_mbps, self.theme, b(self.ask_default), b(self.lockin));
+        let _ = writeln!(s, "asksave={}\nsavedir={}", b(self.ask_save), clean(&self.save_dir));
         let _ = writeln!(s, "panels={}", self.panels.iter().map(|u| clean(u).replace(' ', "%20")).collect::<Vec<_>>().join(" "));
         for h in &self.allow {
             let _ = writeln!(s, "allow={}", clean(h));
@@ -543,6 +552,10 @@ mod tests {
                   "https://example.com/?u=tiktok.com", "rb://settings"] {
             assert!(!Settings::brain_rot(u), "{u}");
         }
+        assert!(Settings::parse("").ask_save);
+        (s.ask_save, s.save_dir) = (false, r"D:\My files=1".into());
+        let r = Settings::parse(&s.format());
+        assert_eq!((r.ask_save, r.save_dir.as_str()), (false, r"D:\My files=1"));
         s.ask_default = false;
         assert!(!Settings::parse(&s.format()).ask_default);
         assert_eq!(Settings::parse("").panels.len(), 4); // fresh profile gets the defaults

@@ -161,6 +161,7 @@
       <div class="row"><label class="grow" for="theme">Theme</label><select id="theme"><option value="auto">Match Windows</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
       <div class="row"><label class="grow" for="bmbar">Show bookmarks bar</label><span class="switch"><input type="checkbox" id="bmbar"><span></span></span></div>
       <div class="row"><label class="grow" for="lockin">Lock-in mode<div class="sub">Blocks short-video feeds: YouTube Shorts, Instagram and Facebook Reels, TikTok, Snapchat Spotlight</div></label><span class="switch"><input type="checkbox" id="lockin"><span></span></span></div>
+      <div class="row"><label class="grow" for="asksave">Ask where to save each download<div class="sub">Off: files go straight to the folder you picked last</div></label><span class="switch"><input type="checkbox" id="asksave"><span></span></span></div>
     </div>
     <p class="over">Privacy</p>
     <div class="card">
@@ -281,7 +282,7 @@
     const sel = $('search');
     sel.replaceChildren(...d.engines.map(n => { const o = el('option', '', NAMES[n] || n); o.value = n; return o; }));
     sel.value = s.search;
-    for (const k of ['adblock', 'passwords', 'bmbar', 'lockin']) $(k).checked = s[k];
+    for (const k of ['adblock', 'passwords', 'bmbar', 'lockin', 'asksave']) $(k).checked = s[k];
     $('theme').value = s.theme; applyTheme(s.theme);
     $('imports').replaceChildren(...d.imp.map((label, i) => {
       const r = el('div', 'row'), g = el('div', 'grow t', label);
@@ -332,7 +333,7 @@
   function size(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
   function renderDl(list) {
     const dl = $('dlist');
-    dl.replaceChildren(...list.map(([id, name, url, got, total, state]) => {
+    dl.replaceChildren(...list.map(([id, name, url, got, total, state, live]) => {
       const r = el('div', 'row'), g = el('div', 'grow');
       g.append(el('div', 't', name || url));
       const info = state === 'done' ? size(got) : state === 'failed' ? 'Failed or cancelled' : (state === 'paused' ? 'Paused · ' : '') + size(got) + (total > 0 ? ' of ' + size(total) : '');
@@ -341,7 +342,7 @@
       r.append(g);
       const btn = (label, action, cls) => { const b = el('button', 'mini ' + (cls || ''), label); b.onclick = () => send('dl:' + action + ':' + id); r.append(b); };
       if (state === 'done') { btn(/\.(exe|msi|msix|appx|bat|cmd|com|ps1|js|jse|vbs|vbe|wsf|hta|scr|lnk|url|reg|jar|cpl|msc|pif)$/i.test(name) ? 'Show program' : 'Open', 'open'); btn('Show in folder', 'folder'); }
-      if (state === 'active') { btn('Pause', 'pause'); btn('Cancel', 'cancel', 'danger'); }
+      if (state === 'active' && live) { btn('Pause', 'pause'); btn('Cancel', 'cancel', 'danger'); }
       if (state === 'paused') { btn('Resume', 'resume'); btn('Cancel', 'cancel', 'danger'); }
       return r;
     }));
@@ -351,7 +352,7 @@
   function setHome() { const v = $('home').value.trim(); if (/^https?:\/\//.test(v)) send('set:home:' + v); else alert('Home page must start with http:// or https://'); }
   $('search').onchange = e => send('set:search:' + e.target.value);
   $('theme').onchange = e => { applyTheme(e.target.value); send('set:theme:' + e.target.value); };
-  for (const k of ['adblock', 'passwords', 'bmbar', 'lockin']) $(k).onchange = e => send('set:' + k + ':' + (e.target.checked ? 1 : 0));
+  for (const k of ['adblock', 'passwords', 'bmbar', 'lockin', 'asksave']) $(k).onchange = e => send('set:' + k + ':' + (e.target.checked ? 1 : 0));
 </script>
 </body>
 </html>

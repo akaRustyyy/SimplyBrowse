@@ -303,20 +303,195 @@ pub unsafe fn hook_tab(core: &ICoreWebView2, ctl: &ICoreWebView2Controller, prox
             )?;
         }
 
+        hook_ui(core, proxy, id)
+    }
+}
+
+/// Releases the page when dropped, however the question ends: a deferral that is never completed hangs it.
+pub struct Defer(ICoreWebView2Deferral);
+
+impl Drop for Defer {
+    fn drop(&mut self) {
+        let _ = unsafe { self.0.Complete() };
+    }
+}
+
+pub struct DialogInfo {
+    pub url: String,
+    pub kind: &'static str,
+    pub text: String,
+    pub default: String,
+}
+
+/// One right-click menu line; an empty label is a separator.
+pub struct MenuEntry {
+    pub label: String,
+    pub command: i32,
+    pub children: Vec<MenuEntry>,
+}
+
+pub const MULTI: &str = "download several files";
+
+/// Everything WebView2 would show in its own pop-ups goes to our strip and menu instead (ask.rs):
+/// downloads, permission requests, page dialogs, the right-click menu.
+pub unsafe fn hook_ui(core: &ICoreWebView2, proxy: &Proxy, id: u32) -> R {
+    unsafe {
+        let mut t = Default::default();
         if let Ok(c4) = core.cast::<ICoreWebView2_4>() {
             let p = proxy.clone();
             c4.add_DownloadStarting(
                 &DownloadStartingEventHandler::create(Box::new(move |_, args| {
-                    // Keep WebView2's own download flyout; also track it for rb://downloads.
-                    if let Some(args) = args {
-                        let _ = p.send_event(Ev::Download(id, args.DownloadOperation()?));
-                    }
+                    let Some(args) = args else { return Ok(()) };
+                    args.SetHandled(true)?;
+                    let defer = Defer(args.GetDeferral()?);
+                    let _ = p.send_event(Ev::Download(id, args, defer));
+                    Ok(())
+                })),
+                &mut t,
+            )?;
+        }
+
+        let p = proxy.clone();
+        core.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                args.PermissionKind(&mut kind)?;
+                let what = match kind {
+                    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => "use your microphone",
+                    COREWEBVIEW2_PERMISSION_KIND_CAMERA => "use your camera",
+                    COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => "know your location",
+                    COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => "show notifications",
+                    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => "read what you copied",
+                    COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => MULTI,
+                    COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => "change files on your PC",
+                    COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS => "see the fonts on your PC",
+                    COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES => "control your MIDI devices",
+                    COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT => "manage windows on all your screens",
+                    _ => return Ok(()), // autoplay, sensors: the engine's own default
+                };
+                let url = pwstr(|x| args.Uri(x))?;
+                let defer = Defer(args.GetDeferral()?);
+                let _ = p.send_event(Ev::Permission(id, args, crate::store::host(&url).to_string(), what, defer));
+                Ok(())
+            })),
+            &mut t,
+        )?;
+
+        core.Settings()?.SetAreDefaultScriptDialogsEnabled(false)?;
+        let p = proxy.clone();
+        core.add_ScriptDialogOpening(
+            &ScriptDialogOpeningEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND::default();
+                args.Kind(&mut kind)?;
+                let cap = |s: String| s.chars().take(2000).collect::<String>();
+                let info = DialogInfo {
+                    url: pwstr(|x| args.Uri(x))?,
+                    kind: match kind {
+                        COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM => "confirm",
+                        COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT => "prompt",
+                        COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD => "leave",
+                        _ => "alert",
+                    },
+                    text: cap(pwstr(|x| args.Message(x))?),
+                    default: cap(pwstr(|x| args.DefaultText(x))?),
+                };
+                let defer = Defer(args.GetDeferral()?);
+                let _ = p.send_event(Ev::Dialog(id, args, info, defer));
+                Ok(())
+            })),
+            &mut t,
+        )?;
+
+        if let Ok(c11) = core.cast::<ICoreWebView2_11>() {
+            let p = proxy.clone();
+            c11.add_ContextMenuRequested(
+                &ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let items = menu_entries(&args.MenuItems()?)?;
+                    args.SetHandled(true)?;
+                    let defer = Defer(args.GetDeferral()?);
+                    let _ = p.send_event(Ev::PageMenu(id, items, args, defer));
                     Ok(())
                 })),
                 &mut t,
             )?;
         }
         Ok(())
+    }
+}
+
+unsafe fn menu_entries(list: &ICoreWebView2ContextMenuItemCollection) -> windows::core::Result<Vec<MenuEntry>> {
+    unsafe {
+        let mut n = 0;
+        list.Count(&mut n)?;
+        let mut out: Vec<MenuEntry> = vec![];
+        for i in 0..n {
+            let it = list.GetValueAtIndex(i)?;
+            let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default();
+            it.Kind(&mut kind)?;
+            if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR {
+                // Never first or doubled (greyed-out items around it are left out).
+                if out.last().is_some_and(|e| !e.label.is_empty()) {
+                    out.push(MenuEntry { label: String::new(), command: -1, children: vec![] });
+                }
+                continue;
+            }
+            let (mut on, mut checked, mut command) = (BOOL::default(), BOOL::default(), -1);
+            it.IsEnabled(&mut on)?;
+            // "&Copy" marks the keyboard letter, "&&" is a real ampersand.
+            let mut label = pwstr(|x| it.Label(x))?.replace("&&", "\u{1}").replace('&', "").replace('\u{1}', "&").replace('\t', " ");
+            if !on.as_bool() || label.is_empty() {
+                continue;
+            }
+            let _ = it.IsChecked(&mut checked);
+            it.CommandId(&mut command)?;
+            if checked.as_bool() {
+                label.insert_str(0, "✓ ");
+            }
+            let children = if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU { menu_entries(&it.Children()?)? } else { vec![] };
+            let key = if children.is_empty() { pwstr(|x| it.ShortcutKeyDescription(x))? } else { "›".into() };
+            if !key.is_empty() {
+                label = format!("{label}\t{key}");
+            }
+            out.push(MenuEntry { label, command, children });
+        }
+        if out.last().is_some_and(|e| e.label.is_empty()) {
+            out.pop();
+        }
+        Ok(out)
+    }
+}
+
+/// `remember`: WebView2 keeps the answer for this site; otherwise it asks again next time.
+pub unsafe fn answer_permission(args: &ICoreWebView2PermissionRequestedEventArgs, allow: bool, remember: bool) {
+    unsafe {
+        if let Ok(a) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+            let _ = a.SetSavesInProfile(remember);
+        }
+        let _ = args.SetState(if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY });
+    }
+}
+
+/// Windows' own "Save as" window (it asks before replacing a file).
+pub unsafe fn pick_save(hwnd: isize, dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    use windows::Win32::{
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+        UI::Shell::{FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH},
+    };
+    use windows::core::HSTRING;
+    unsafe {
+        let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        if let Ok(f) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None) {
+            let _ = d.SetFolder(&f);
+        }
+        d.SetFileName(&HSTRING::from(name)).ok()?;
+        d.Show(Some(HWND(hwnd as _))).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s.map(Into::into)
     }
 }
 
@@ -348,6 +523,8 @@ pub struct DlInfo {
     pub received: i64,
     pub total: i64,
     pub state: &'static str,
+    /// Why it stopped by itself (empty: it didn't, or the user stopped it).
+    pub broke: &'static str,
 }
 
 pub unsafe fn download_info(op: &ICoreWebView2DownloadOperation) -> windows::core::Result<DlInfo> {
@@ -357,7 +534,26 @@ pub unsafe fn download_info(op: &ICoreWebView2DownloadOperation) -> windows::cor
         op.TotalBytesToReceive(&mut total)?;
         let mut st = COREWEBVIEW2_DOWNLOAD_STATE::default();
         op.State(&mut st)?;
+        let mut why = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+        if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+            op.InterruptReason(&mut why)?;
+        }
         Ok(DlInfo {
+            broke: match why {
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE
+                | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED
+                | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED
+                | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN => "",
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => "the disk is full",
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED => "Windows won't allow saving in that folder",
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS
+                | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY
+                | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED => "blocked as unsafe",
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED
+                | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT
+                | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED => "the connection dropped",
+                _ => "the site stopped sending it",
+            },
             url: pwstr(|x| op.Uri(x))?,
             path: pwstr(|x| op.ResultFilePath(x))?,
             received,

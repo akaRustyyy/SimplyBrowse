@@ -3,6 +3,7 @@
 //! Data lives in %LOCALAPPDATA%\SimpleBrowse: WebView2 profile (cookies, logins, cache), settings,
 //! bookmarks, history, session.
 
+mod ask;
 mod hooks;
 mod import;
 mod store;
@@ -28,8 +29,6 @@ use wry::{
 const TAB_ROW: f64 = 38.0;
 const NAV_ROW: f64 = 40.0;
 const BM_ROW: f64 = 28.0;
-/// "Make SimplyBrowse your default browser" strip under the toolbar.
-const ASK_ROW: f64 = 36.0;
 const MAX_CLOSED: usize = 25;
 /// Memory saver: a background tab hidden this long gives up its renderer and reloads when clicked.
 const DISCARD_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
@@ -122,6 +121,9 @@ pub enum Cmd {
     MakeDefault,
     AskLater,
     AskNever,
+    /// Strip buttons: (question id, verb, text) and (download action, id).
+    Answer(u32, String, String),
+    Dl(String, u32),
     WinClose,
     WinMin,
     WinMax,
@@ -151,7 +153,11 @@ pub enum Ev {
         args: ICoreWebView2NewWindowRequestedEventArgs,
         deferral: ICoreWebView2Deferral,
     },
-    Download(u32, ICoreWebView2DownloadOperation),
+    Download(u32, ICoreWebView2DownloadStartingEventArgs, hooks::Defer),
+    /// (tab, args, site, what it wants, deferral)
+    Permission(u32, ICoreWebView2PermissionRequestedEventArgs, String, &'static str, hooks::Defer),
+    Dialog(u32, ICoreWebView2ScriptDialogOpeningEventArgs, hooks::DialogInfo, hooks::Defer),
+    PageMenu(u32, Vec<hooks::MenuEntry>, ICoreWebView2ContextMenuRequestedEventArgs, hooks::Defer),
     DownloadUpdate(u32, bool),
     /// HTTPS-first / tracker stripping wants a different URL; carries the original http URL if upgraded.
     Redirect(u32, String, Option<String>),
@@ -199,8 +205,8 @@ struct Win {
     tabs: Vec<Tab>,
     bar: WebView,
     side: WebView,
-    /// Docked sites, created on first open and kept alive (stay signed in): (url, view).
-    panels: Vec<(String, WebView)>,
+    /// Docked sites, created on first open and kept alive (stay signed in): (url, view, id for events).
+    panels: Vec<(String, WebView, u32)>,
     /// URL of the panel shown now.
     panel: Option<String>,
     /// Deadline for showing a not-yet-painted active tab anyway.
@@ -218,12 +224,28 @@ struct Win {
     fs_note: Option<Instant>,
     /// Last normal (not minimized/maximized/fullscreen) position + size, for the session.
     geo: (i32, i32, u32, u32),
+    /// Height of the strip under the toolbar (ask.rs); 0 = none.
+    strip_h: f64,
 }
 
 struct Download {
     id: u32,
     op: ICoreWebView2DownloadOperation,
     info: hooks::DlInfo,
+    /// Tab (or panel) whose view reports this download.
+    tab: u32,
+    /// Started in a private window: only that window (its key) shows it.
+    private: Option<u32>,
+    /// "Finished" / "didn't finish" shows in the strip until then.
+    note: Option<Instant>,
+    /// The user hid its progress from the strip.
+    hidden: bool,
+    /// WebView2 stopped reporting on it; followed on disk (see ask.rs).
+    orphan: bool,
+    /// Fell back to zero: the engine is about to start it over.
+    retry: bool,
+    /// Since when nobody writes the file of an `orphan`.
+    quiet: Option<Instant>,
 }
 
 enum Geo {
@@ -233,6 +255,9 @@ enum Geo {
 }
 
 struct App {
+    /// Dropped before the windows that host them.
+    parked: Vec<ask::Parked>,
+    asks: Vec<ask::Ask>,
     wins: Vec<Win>,
     ctx: WebContext,
     /// Shared by every webview after the first: one browser process, faster tab creation.
@@ -332,6 +357,8 @@ fn main() {
         closed: vec![],
         next_id: 0,
         downloads: vec![],
+        parked: vec![],
+        asks: vec![],
         bad_certs: Default::default(),
         dl_ui: Instant::now(),
         next_sweep: Instant::now() + SWEEP_EVERY,
@@ -408,6 +435,9 @@ fn main() {
                     wake = wake.min(until);
                 }
             }
+        }
+        if let Some(t) = app.strip_tick() {
+            wake = wake.min(t);
         }
         *flow = ControlFlow::WaitUntil(wake);
         match event {
@@ -487,7 +517,7 @@ fn is_web(url: &str) -> bool {
 
 impl App {
     fn bar_h(&self) -> f64 {
-        TAB_ROW + NAV_ROW + if self.settings.borrow().bookmarks_bar { BM_ROW } else { 0.0 } + if self.ask_row() { ASK_ROW } else { 0.0 }
+        TAB_ROW + NAV_ROW + if self.settings.borrow().bookmarks_bar { BM_ROW } else { 0.0 }
     }
 
     fn ask_row(&self) -> bool {
@@ -504,7 +534,8 @@ impl App {
         }
     }
 
-    fn relayout(&self) {
+    fn relayout(&mut self) {
+        self.refresh_strips();
         for i in 0..self.wins.len() {
             self.layout(i);
         }
@@ -515,7 +546,9 @@ impl App {
         let w = &self.wins[wi];
         let s = w.window.inner_size().to_logical::<f64>(w.window.scale_factor());
         let bh = match (w.fullscreen, w.fs_note.is_some()) {
-            (false, _) => self.bar_h(),
+            (false, _) => self.bar_h() + w.strip_h,
+            // A question the page waits on brings the toolbar back.
+            (true, _) if self.has_question(wi) => self.bar_h() + w.strip_h,
             (true, true) => TAB_ROW, // the toolbar's first row shows the "press Esc" notice
             (true, false) => 0.0,
         };
@@ -607,7 +640,7 @@ impl App {
             .build_as_child(&window)
             .ok()?;
         unsafe { hooks::harden_bar(&side.webview()) };
-        self.wins.push(Win { key, window, bar, side, panels: vec![], panel: None, reveal: None, tabs: vec![], active: 0, private, fullscreen: false, filled: false, page_fs: None, fs_note: None, geo });
+        self.wins.push(Win { key, window, bar, side, panels: vec![], panel: None, reveal: None, tabs: vec![], active: 0, private, fullscreen: false, filled: false, page_fs: None, fs_note: None, geo, strip_h: 0.0 });
         let wi = self.wins.len() - 1;
         let n = tabs.len();
         for (pinned, url) in tabs {
@@ -617,6 +650,7 @@ impl App {
             self.activate(wi, active.min(n - 1));
         }
         self.layout(wi);
+        self.refresh_strips();
         self.sync_sides();
         Some(wi)
     }
@@ -709,6 +743,7 @@ impl App {
         self.wins[wi].reveal = Some(Instant::now() + REVEAL_WAIT);
         self.show(wi);
         self.sync(wi);
+        self.refresh_strips();
         self.save();
     }
 
@@ -742,7 +777,7 @@ impl App {
     /// Kept: pinned tabs, tabs playing audio, and every tab while a download runs
     /// (a download belongs to the webview that started it).
     fn discard_idle(&mut self) {
-        if self.downloads.iter().any(|d| d.info.state == "active" || d.info.state == "paused") {
+        if !self.asks.is_empty() || self.downloads.iter().any(|d| d.info.state == "active" || d.info.state == "paused") {
             return;
         }
         for w in &self.wins {
@@ -815,7 +850,7 @@ impl App {
         if w.panel.as_deref() == Some(url.as_str()) {
             w.panel = None;
         } else {
-            if !w.panels.iter().any(|(u, _)| *u == url) {
+            if !w.panels.iter().any(|p| p.0 == url) {
                 let private = w.private;
                 let bgc = self.bg(private);
                 let view = builder(&mut self.ctx, &self.env)
@@ -828,13 +863,15 @@ impl App {
                 unsafe {
                     let core = view.webview();
                     let _ = hooks::on_request(&core, self.engine.clone(), self.settings.clone(), self.proxy.clone(), 0);
+                    self.next_id += 1;
+                    let _ = hooks::hook_ui(&core, &self.proxy, self.next_id);
                     hooks::strict_tracking(&core);
                     let mbps = self.settings.borrow().net_mbps;
                     if mbps > 0 {
                         hooks::net_limit(&core, mbps);
                     }
                 }
-                self.wins[wi].panels.push((url.clone(), view));
+                self.wins[wi].panels.push((url.clone(), view, self.next_id));
             }
             self.wins[wi].panel = Some(url);
         }
@@ -970,7 +1007,7 @@ impl App {
         for w in &self.wins {
             let _ = w.bar.evaluate_script(&format!("setRam({mb},{limit})"));
         }
-        if limit == 0 || mb <= limit as u64 || self.downloads.iter().any(|d| d.info.state == "active" || d.info.state == "paused") {
+        if limit == 0 || mb <= limit as u64 || !self.asks.is_empty() || self.downloads.iter().any(|d| d.info.state == "active" || d.info.state == "paused") {
             return;
         }
         let oldest = self
@@ -1018,7 +1055,7 @@ impl App {
         }
         if (20..=23).contains(&pick) {
             let mbps = self.settings.borrow().net_mbps;
-            let views = self.wins.iter().flat_map(|w| w.tabs.iter().filter_map(|t| t.view.as_ref()).chain(w.panels.iter().map(|(_, v)| v)));
+            let views = self.wins.iter().flat_map(|w| w.tabs.iter().filter_map(|t| t.view.as_ref()).chain(w.panels.iter().map(|p| &p.1)));
             for v in views {
                 unsafe { hooks::net_limit(&v.webview(), mbps) };
             }
@@ -1123,16 +1160,16 @@ impl App {
     fn layout(&self, wi: usize) {
         let w = &self.wins[wi];
         let (bar, page) = self.rects(wi);
-        let _ = w.bar.set_visible(!w.fullscreen || w.fs_note.is_some());
+        let _ = w.bar.set_visible(!w.fullscreen || w.fs_note.is_some() || self.has_question(wi));
         let _ = w.bar.set_bounds(bar);
-        if let Some(v) = &w.tabs[w.active].view {
+        if let Some(v) = w.tabs.get(w.active).and_then(|t| t.view.as_ref()) {
             let _ = v.set_bounds(page);
         }
         let (y, h) = (page.position.to_logical::<f64>(1.0).y, page.size.to_logical::<f64>(1.0).height);
         let shown = page.position.to_logical::<f64>(1.0).x > 0.0;
         let _ = w.side.set_visible(shown);
         let _ = w.side.set_bounds(rect(0.0, y, SIDE_W, h));
-        for (u, v) in &w.panels {
+        for (u, v, _) in &w.panels {
             let on = shown && w.panel.as_deref() == Some(u.as_str());
             let _ = v.set_visible(on);
             if on {
@@ -1208,7 +1245,11 @@ impl App {
 
     fn close_tab(&mut self, wi: usize, ti: usize) {
         let w = &mut self.wins[wi];
-        let tab = w.tabs.remove(ti); // dropping the WebView closes it
+        let key = w.key;
+        let mut tab = w.tabs.remove(ti);
+        let view = tab.view.take();
+        self.retire_tab(tab.id, view, key); // closes the WebView unless it is still downloading
+        let w = &mut self.wins[wi];
         if !w.private && is_web(&tab.url) {
             self.closed.push(tab.url);
             if self.closed.len() > MAX_CLOSED {
@@ -1230,9 +1271,11 @@ impl App {
         if !private && normal_left == 1 && via_x {
             self.save(); // last normal window: remember it for next launch
         }
+        self.retire_window(wi);
         let w = self.wins.remove(wi);
         w.window.set_visible(false);
         drop(w);
+        self.refresh_downloads();
         if !private && normal_left > 1 {
             self.save();
         }
@@ -1279,9 +1322,8 @@ impl App {
         };
         let shield = s.adblock && !s.allow.contains(host(&t.url));
         let mut js = format!(
-            "setState({{th:\"{}\",ask:{},p:{},u:{},lock:\"{lock}\",b:{},z:{},star:{},sh:{shield},web:{},t:[",
+            "setState({{th:\"{}\",p:{},u:{},lock:\"{lock}\",b:{},z:{},star:{},sh:{shield},web:{},t:[",
             s.theme,
-            self.ask_row(),
             w.private,
             js_str(&display_url(&t.url)),
             t.blocked,
@@ -1329,32 +1371,33 @@ impl App {
         }
     }
 
-    fn refresh_downloads(&self) {
-        let js = format!("renderDl({})", self.downloads_json());
+    fn refresh_downloads(&mut self) {
+        let js = format!("renderDl({})", ask::downloads_json(&self.downloads));
         for v in self.internal_views() {
             let _ = v.evaluate_script(&js);
         }
         // Toolbar button: how many are running and their combined progress (-1 = size unknown).
-        let active: Vec<_> = self.downloads.iter().filter(|d| d.info.state == "active").map(|d| &d.info).collect();
-        let (got, total) = active.iter().fold((0i64, 0i64), |(g, t), i| (g + i.received, t + i.total.max(0)));
-        let pct = if total > 0 && active.iter().all(|i| i.total > 0) { got * 100 / total } else { -1 };
-        let js = format!("setDl({},{},{pct})", self.downloads.len(), active.len());
-        for w in &self.wins {
-            let _ = w.bar.evaluate_script(&js);
+        for (wi, w) in self.wins.iter().enumerate() {
+            let active: Vec<_> = self.downloads_of(wi).filter(|d| d.info.state == "active").collect();
+            let (got, total) = ask::totals(&active);
+            let pct = if total > 0 { got * 100 / total } else { -1 };
+            let _ = w.bar.evaluate_script(&format!("setDl({},{},{pct})", self.downloads_of(wi).count(), active.len()));
         }
+        self.refresh_strips();
     }
 
     fn internal_json(&self) -> String {
         let s = self.settings.borrow();
         let mut j = format!(
-            "{{s:{{theme:\"{}\",home:{},search:{},adblock:{},passwords:{},bmbar:{},lockin:{},allow:[",
+            "{{s:{{theme:\"{}\",home:{},search:{},adblock:{},passwords:{},bmbar:{},lockin:{},asksave:{},allow:[",
             s.theme,
             js_str(&s.home),
             js_str(&s.search),
             s.adblock,
             s.passwords,
             s.bookmarks_bar,
-            s.lockin
+            s.lockin,
+            s.ask_save
         );
         for h in &s.allow {
             let _ = write!(j, "{},", js_str(h));
@@ -1379,7 +1422,7 @@ impl App {
         for (id, name, on) in &self.exts {
             let _ = write!(j, "[{},{},{}],", js_str(id), js_str(name), on);
         }
-        let _ = write!(j, "],upd:{},dflt:{},d:{}}}", js_str(&self.upd), self.default_ok, self.downloads_json());
+        let _ = write!(j, "],upd:{},dflt:{},d:{}}}", js_str(&self.upd), self.default_ok, ask::downloads_json(&self.downloads));
         j
     }
 
@@ -1388,16 +1431,6 @@ impl App {
         for v in self.internal_views() {
             let _ = v.evaluate_script(&js);
         }
-    }
-
-    fn downloads_json(&self) -> String {
-        let mut j = String::from("[");
-        for d in self.downloads.iter().rev() {
-            let name = d.info.path.rsplit(['\\', '/']).next().unwrap_or("");
-            let _ = write!(j, "[{},{},{},{},{},\"{}\"],", d.id, js_str(name), js_str(&d.info.url), d.info.received, d.info.total, d.info.state);
-        }
-        j.push(']');
-        j
     }
 
     fn open_page(&mut self, wi: usize, page: &str) {
@@ -1499,11 +1532,13 @@ impl App {
                 self.toggle_fullscreen(wi, on);
             }
             Ev::CloseTab(id) => {
+                self.orphan_downloads(id);
                 if let Some((wi, ti)) = self.find_tab(id) {
                     self.close_tab(wi, ti);
                 }
             }
             Ev::TabCrashed(id) => {
+                self.drop_asks(id, true);
                 if let Some((wi, ti)) = self.find_tab(id) {
                     let url = self.wins[wi].tabs[ti].url.clone();
                     if !url.starts_with(INTERNAL) {
@@ -1542,29 +1577,10 @@ impl App {
                     let _ = deferral.Complete();
                 }
             }
-            Ev::Download(tab, op) => {
-                // Private windows: WebView2's own flyout only, nothing kept where normal windows show it.
-                if self.find_tab(tab).is_none_or(|(wi, _)| self.wins[wi].private) {
-                    return;
-                }
-                // A page may not flood the disk: at most 8 at once.
-                if self.downloads.iter().filter(|d| d.info.state == "active").count() >= 8 {
-                    let _ = unsafe { op.Cancel() };
-                    return;
-                }
-                if self.downloads.len() >= 50
-                    && let Some(i) = self.downloads.iter().position(|d| d.info.state == "done" || d.info.state == "failed")
-                {
-                    self.downloads.remove(i);
-                }
-                self.next_id += 1;
-                let id = self.next_id;
-                if let Ok(info) = unsafe { hooks::download_info(&op) } {
-                    let _ = unsafe { hooks::hook_download(&op, &self.proxy, id) };
-                    self.downloads.push(Download { id, op, info });
-                    self.refresh_downloads();
-                }
-            }
+            Ev::Download(tab, args, defer) => self.download_starting(tab, args, defer),
+            Ev::Permission(tab, args, host, what, defer) => self.permission(tab, args, host, what, defer),
+            Ev::Dialog(tab, args, info, defer) => self.dialog(tab, args, info, defer),
+            Ev::PageMenu(tab, items, args, defer) => self.page_menu(tab, items, args, defer, target),
             Ev::Redirect(id, url, upgraded_from) => {
                 let Some((wi, ti)) = self.find_tab(id) else { return };
                 let t = &mut self.wins[wi].tabs[ti];
@@ -1576,6 +1592,7 @@ impl App {
                 }
             }
             Ev::NavStart(id) => {
+                self.drop_asks(id, false); // the old page's questions die with it
                 let Some((wi, ti)) = self.find_tab(id) else { return };
                 self.wins[wi].tabs[ti].loading = true;
                 if ti == self.wins[wi].active {
@@ -1645,17 +1662,7 @@ impl App {
                     t.loading = false;
                 }
             }
-            Ev::DownloadUpdate(id, state_changed) => {
-                let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) else { return };
-                if let Ok(info) = unsafe { hooks::download_info(&d.op) } {
-                    d.info = info;
-                }
-                // Progress events come per chunk; redraw at most ~4x/s.
-                if state_changed || self.dl_ui.elapsed().as_millis() > 250 {
-                    self.dl_ui = Instant::now();
-                    self.refresh_downloads();
-                }
-            }
+            Ev::DownloadUpdate(id, state_changed) => self.download_update(id, state_changed),
         }
     }
 
@@ -1821,7 +1828,7 @@ impl App {
                         u
                     };
                     for w in &mut app.wins {
-                        w.panels.retain(|(u, _)| Some(u) != removed.as_ref());
+                        w.panels.retain(|p| Some(&p.0) != removed.as_ref());
                         if w.panel.is_some() && w.panel == removed {
                             w.panel = None;
                         }
@@ -1866,6 +1873,8 @@ impl App {
                 self.ask_off = true;
                 self.relayout();
             }
+            Cmd::Answer(id, verb, text) => self.answer(wi, id, &verb, &text),
+            Cmd::Dl(action, id) => self.download_action(&action, id),
             Cmd::AskNever => {
                 self.settings.borrow_mut().ask_default = false;
                 self.store.save_settings(&self.settings.borrow());
@@ -2235,6 +2244,7 @@ impl App {
                         "passwords" => s.passwords = v == "1",
                         "bmbar" => s.bookmarks_bar = v == "1",
                         "lockin" => s.lockin = v == "1",
+                        "asksave" => s.ask_save = v == "1",
                         "theme" if ["auto", "light", "dark"].contains(&v) => s.theme = v.into(),
                         "allowrm" => {
                             s.allow.remove(v);
@@ -2265,25 +2275,8 @@ impl App {
             }
             "dl" => {
                 let (action, id) = arg.split_once(':').unwrap_or((arg, ""));
-                let Some(d) = id.parse::<u32>().ok().and_then(|id| self.downloads.iter().find(|d| d.id == id)) else { return };
-                match action {
-                    // Programs and scripts are never launched from here, only shown in their folder.
-                    "open" if d.info.state == "done" && !is_executable(&d.info.path) => {
-                        let _ = std::process::Command::new(explorer()).creation_flags(BREAKAWAY).arg(&d.info.path).spawn();
-                    }
-                    "open" | "folder" => {
-                        let _ = std::process::Command::new(explorer()).creation_flags(BREAKAWAY).raw_arg(format!("/select,\"{}\"", d.info.path)).spawn();
-                    }
-                    "pause" => {
-                        let _ = unsafe { d.op.Pause() };
-                    }
-                    "resume" => {
-                        let _ = unsafe { d.op.Resume() };
-                    }
-                    "cancel" => {
-                        let _ = unsafe { d.op.Cancel() };
-                    }
-                    _ => {}
+                if let Ok(id) = id.parse() {
+                    self.download_action(action, id);
                 }
                 return;
             }
@@ -2452,6 +2445,14 @@ fn parse_bar_cmd(msg: &str) -> Option<Cmd> {
                 "bmmenu" => Cmd::BmMenu(v.parse().ok()?),
                 "bmfolder" => Cmd::BmFolder(v.into()),
                 "foldermenu" => Cmd::FolderMenu(v.into()),
+                "ans" => {
+                    let mut p = v.splitn(3, ':');
+                    Cmd::Answer(p.next()?.parse().ok()?, p.next()?.into(), p.next().unwrap_or("").into())
+                }
+                "dl" => {
+                    let (action, id) = v.split_once(':')?;
+                    Cmd::Dl(action.into(), id.parse().ok()?)
+                }
                 "bmsync" => Cmd::BmSync,
                 "bmfile" => {
                     let (i, f) = v.split_once(':')?;

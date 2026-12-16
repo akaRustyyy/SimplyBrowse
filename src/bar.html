@@ -120,8 +120,24 @@
   #bms button:hover { background: var(--raise); color: var(--text); }
   #bms .empty { color: var(--faint); font-size: 12px; padding-left: 8px; }
   #ask { display: none; align-items: center; gap: 8px; height: 36px; padding: 0 12px 6px 16px; font-size: 12px; }
-  #ask span { flex: 1; color: var(--text); }
-  #ask button { height: 24px; padding: 0 12px; border-radius: 12px; color: var(--dim); }
+  #ask .tx { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
+  #ask .tx b { font-weight: 600; }
+  #ask .sub { flex: none; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dim); }
+  #ask .sp { flex: 1; }
+  #ask > svg { flex: none; color: var(--accent); }
+  #ask > svg.bad { color: var(--warn); } #ask > svg.ok { color: var(--leaf); }
+  #ask input { flex: 0 1 300px; min-width: 80px; height: 24px; padding: 0 10px; border-radius: 12px; border: 0; outline: 0; color: var(--text);
+               background: var(--well); font: 12px "Segoe UI", sans-serif; box-shadow: inset 0 1px 2px rgba(0,50,100,.18), inset 0 0 0 1px var(--line); }
+  #ask input:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px rgba(15,155,230,.22); }
+  #ask .pg { flex: 0 1 220px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); }
+  #ask .pg i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #42d0ff, var(--accent)); transition: width .25s linear; }
+  #ask .pg.unk i { width: 30%; animation: dlslide 1.1s linear infinite; }
+  #ask .num { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #ask.fresh button { pointer-events: none; }
+  /* Page dialogs: text on top (scrolls), buttons below. */
+  #ask.tall { height: 92px; flex-wrap: wrap; align-content: center; padding-right: 16px; }
+  #ask.tall .msg { flex: 1 0 100%; max-height: 46px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--text); line-height: 1.35; }
+  #ask button { flex: none; white-space: nowrap; height: 24px; padding: 0 12px; border-radius: 12px; color: var(--dim); }
   #ask button:hover { background: var(--raise); box-shadow: var(--gloss); color: var(--text); }
   #ask .go, #ask .go:hover { color: #fff; font-weight: 600; background: linear-gradient(#5fd3ff, #0f9be6 55%, #0a86cf);
                              box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 1px 2px rgba(0,60,120,.3); }
@@ -198,6 +214,7 @@
   <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
   <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></symbol>
   <symbol id="i-dl" viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><path d="m3 8.5 3.2 3.2L13 4.8"/></symbol>
   <symbol id="i-x" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></symbol>
   <symbol id="i-ext" viewBox="0 0 16 16"><path d="M3 5.5h2.2a1.6 1.6 0 1 1 3.1 0H11v2.6a1.6 1.6 0 1 1 0 3.1V13.5H3z"/></symbol>
   <symbol id="i-sound" viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10l-3.5-3h-2.5z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.6a6 6 0 0 1 0 8.8"/></symbol>
@@ -242,12 +259,7 @@
   <button class="ib" title="Menu" aria-label="Menu" onclick="send('menu')"><svg class="i"><use href="#i-more"/></svg></button>
 </div>
 <div id="bms" aria-label="Bookmarks"></div>
-<div id="ask" role="region" aria-label="Default browser">
-  <span>Open links from other apps in SimplyBrowse?</span>
-  <button class="go" onclick="send('makedefault')">Make default</button>
-  <button onclick="send('asklater')">Not now</button>
-  <button onclick="send('asknever')">Don't ask again</button>
-</div>
+<div id="ask" role="region" aria-label="Notices" aria-live="polite"></div>
 <script>
   const $ = id => document.getElementById(id);
   const tabs = $('tabs'), u = $('u'), b = $('b'), bms = $('bms');
@@ -421,6 +433,66 @@
     d.title = active ? active + ' downloading' + (pct >= 0 ? ', ' + pct + '%' : '') + ' (Ctrl+J)' : 'Downloads (Ctrl+J)';
   }
 
+  // The strip under the toolbar (src/ask.rs): one thing at a time. Same key = patch in place, so a name being
+  // typed survives. All page-derived text goes in via textContent / value only.
+  const fmt = n => n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  let stripKey = '', freshT;
+  function setStrip(s) {
+    const a = $('ask'), key = s ? [s.k, s.id, s.n, s.ok, s.stop].join() : '';
+    if (key !== stripKey) {
+      stripKey = key;
+      a.style.display = s ? 'flex' : 'none';
+      a.className = s && s.k === 'dialog' ? 'tall' : '';
+      a.replaceChildren(...(s ? STRIP[s.k](s) : []));
+      // A click meant for the page must not land on a button that just slid under the mouse.
+      if (s && (s.k === 'perm' || s.k === 'save')) { a.classList.add('fresh'); clearTimeout(freshT); freshT = setTimeout(() => a.classList.remove('fresh'), 500); }
+    }
+    if (s && s.k === 'dl') {
+      const p = s.total > 0 ? Math.min(100, Math.floor(s.got * 100 / s.total)) : -1;
+      a.querySelector('.pg').classList.toggle('unk', p < 0);
+      a.querySelector('.pg i').style.width = p < 0 ? '' : p + '%';
+      a.querySelector('.num').textContent = p < 0 ? fmt(s.got) : p + '% · ' + fmt(s.got) + ' of ' + fmt(s.total);
+      a.querySelector('.tx').lastChild.textContent = s.n > 1 ? s.n + ' files' : s.name;
+    }
+  }
+  const node = (t, cls, text) => Object.assign(document.createElement(t), { className: cls, textContent: text || '' });
+  const ico = (n, cls) => { const x = document.createElement('template'); x.innerHTML = '<svg class="i ' + (cls || '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>'; return x.content.firstChild; };
+  const act = (text, fn, go) => Object.assign(node('button', go ? 'go' : '', text), { onclick: fn });
+  const closer = fn => Object.assign(act('×', fn), { title: 'Hide', ariaLabel: 'Hide' });
+  const said = (before, name, after) => { const t = node('span', 'tx'); t.append(before, node('b', '', name)); if (after) t.append(after); t.title = t.textContent; return t; };
+  const STRIP = {
+    default: () => [said('Open links from other apps in SimplyBrowse?', ''), node('span', 'sp'),
+      act('Make default', () => send('makedefault'), 1), act('Not now', () => send('asklater')), act("Don't ask again", () => send('asknever'))],
+    save: s => {
+      const inp = Object.assign(node('input', ''), { value: s.name, spellcheck: false, ariaLabel: 'File name' });
+      const ans = v => send('ans:' + s.id + ':' + v + ':' + inp.value);
+      inp.onkeydown = e => { if (e.key === 'Enter') ans('yes'); else if (e.key === 'Escape') ans('no'); };
+      // Typing a new name keeps the ending (.zip) unless it is edited on purpose.
+      inp.onfocus = () => { const d = inp.value.lastIndexOf('.'); inp.setSelectionRange(0, d > 0 ? d : inp.value.length); };
+      const where = node('span', 'sub', 'in ' + (s.dir || s.full) + (s.size > 0 ? ' · ' + fmt(s.size) : '')); where.title = s.full;
+      return [ico('dl'), node('span', 'num', 'Save'), inp, where, node('span', 'sp'),
+        act('Save', () => ans('yes'), 1), act('Choose folder…', () => ans('pick')), act('Cancel', () => ans('no'))];
+    },
+    dl: s => [ico('dl'), said('Downloading ', s.name), Object.assign(node('span', 'pg'), { innerHTML: '<i></i>' }), node('span', 'num'), node('span', 'sp'),
+      s.n > 1 ? act('See all', () => send('downloads')) : s.stop ? act('Cancel', () => send('dl:cancel:' + s.id)) : '', closer(() => send('dl:hide:' + s.id))],
+    note: s => [ico(s.ok ? 'ok' : 'warn', s.ok ? 'ok' : 'bad'), said('', s.name, s.ok ? ' finished downloading' : " didn't finish: " + s.why), node('span', 'sp'),
+      ...(s.ok ? [...(s.open ? [act('Open', () => send('dl:open:' + s.id), 1)] : []), act('Show in folder', () => send('dl:folder:' + s.id), !s.open)]
+               : s.again ? [act('Try again', () => send('dl:resume:' + s.id), 1)] : []),
+      closer(() => send('dl:hide:' + s.id))],
+    perm: s => [ico('lock'), said('', s.host, ' wants to ' + s.what), node('span', 'sp'),
+      act('Allow', () => send('ans:' + s.id + ':yes:'), 1), act('Block', () => send('ans:' + s.id + ':no:')), closer(() => send('ans:' + s.id + ':later:'))],
+    dialog: s => {
+      const leave = s.kind === 'leave', msg = node('div', 'msg', leave ? 'Leave this page? Changes you made may not be saved.' : s.text); msg.tabIndex = -1;
+      const inp = s.kind === 'prompt' ? Object.assign(node('input', ''), { value: s.def, ariaLabel: 'Answer' }) : null;
+      const yes = () => send('ans:' + s.id + ':yes:' + (inp ? inp.value : '')), no = () => send('ans:' + s.id + ':no:');
+      if (inp) inp.onkeydown = e => { if (e.key === 'Enter') yes(); };
+      return [msg, said('', s.host, leave ? '' : ' says'), node('span', 'sp'), ...(inp ? [inp] : []),
+        act(leave ? 'Leave' : 'OK', yes, 1), ...(s.kind === 'alert' ? [] : [act(leave ? 'Stay' : 'Cancel', no)])];
+    },
+  };
+  function stripFocus() { const e = $('ask').querySelector('input') || $('ask').querySelector('.go'); if (e) { e.focus(); if (e.select) e.select(); } }
+  $('ask').addEventListener('keydown', e => { if (e.key === 'Escape' && stripKey.startsWith('dialog')) send('ans:' + stripKey.split(',')[1] + ':no:'); });
+
   function setState(s) {
     document.body.classList.toggle('private', s.p);
     applyTheme(s.th);
@@ -446,7 +518,6 @@
     $('rl').setAttribute('aria-label', loading ? 'Stop' : 'Reload');
     renderTabs(s.t);
 
-    $('ask').style.display = s.ask ? 'flex' : 'none';
     bms.style.display = s.bm ? 'flex' : 'none';
     if (s.bm && !naming) {
       if (!s.bm.length) {

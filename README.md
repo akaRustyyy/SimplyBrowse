@@ -69,6 +69,7 @@ You don't have to do anything.
 | Use less RAM or bandwidth | Click the **MB** number in the toolbar → pick a RAM or network limit |
 | Turn off ad blocking for one site | Click the green **shield** in the address bar |
 | Use a password manager (e.g. Bitwarden) | Download Bitwarden's `dist-chrome` zip from its [GitHub releases](https://github.com/bitwarden/clients/releases), then **⋯ → Settings → Extensions → Choose file…** and pick it. Open it from the **puzzle** button |
+| Choose where a download goes | A bar pops up under the toolbar: type a name, press **Save**, or press **Choose folder…**. It then shows progress and tells you when it is done. Turn the question off in **⋯ → Settings** |
 | Make links from other apps open here | Click **Make default** on the blue strip under the address bar (or **⋯ → Settings → Make default**). Windows opens its settings on SimplyBrowse: click **Set default** at the top. Done |
 | Private window | **Ctrl + Shift + N** |
 
